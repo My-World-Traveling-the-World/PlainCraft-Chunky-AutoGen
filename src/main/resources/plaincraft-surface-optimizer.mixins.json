@@ -1,0 +1,14 @@
+{
+  "required": false,
+  "package": "local.plaincraftchunkyautogen.surface",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "PlainCraftSurfaceSequenceCompileMixin",
+    "PlainCraftConditionalSourceAccessor",
+    "PlainCraftBiomeConditionAccessor",
+    "PlainCraftCompiledSequenceAccessor"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}
