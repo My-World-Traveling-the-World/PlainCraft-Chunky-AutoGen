@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "plaincraft-chunky-autogen",
-  "version": "0.7.16.0.3.4.3.19.10.64-auto-hardware-local",
+  "version": "0.7.16-auto-hardware-local",
   "name": "PlainCraft Chunky AutoGen",
   "description": "PlainCraft production Chunky, C2ME, Voxy and Huge Trees streaming optimizer.",
   "authors": [
