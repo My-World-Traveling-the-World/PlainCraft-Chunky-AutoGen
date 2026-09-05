@@ -72,13 +72,13 @@ public final class StartupReadinessGate {
                 releaseGranted = true;
                 return false;
             }
-            System.out.println("[PlainCraft Chunky AutoGen] Startup wall-clock delay elapsed; waiting for " + StartupReadinessGate.SETTINGS.requiredHealthyChecks + " stable checks, max extra " + StartupReadinessGate.SETTINGS.maxExtraNanos / 1000000000L + "s.");
+            System.out.println("[PlainCraft Chunky AutoGen] Startup wall-clock delay elapsed; waiting for " + StartupReadinessGate.SETTINGS.requiredHealthyChecks + " stable checks (no timeout release: Chunky waits for real readiness).");
         }
-        if (l3 >= StartupReadinessGate.SETTINGS.maxExtraNanos) {
-            System.out.println("[PlainCraft Chunky AutoGen] Startup readiness gate timed out after " + StartupReadinessGate.formatSeconds(l3) + "s extra; starting Chunky with safety ramp enabled.");
-            releaseGranted = true;
-            return false;
-        }
+        // Task 10: no wall-clock timeout release. The gate now waits for the
+        // real health checks to pass; Chunky cannot begin while the server is
+        // still unhealthy, no matter how long that takes. The RoadWeaver
+        // region queue in ChunkyRoadAwareCoordinator remains the second,
+        // planning-level gate before any chunk is generated.
         if (lastCheckNanos != 0L && l - lastCheckNanos < StartupReadinessGate.SETTINGS.checkIntervalNanos) {
             return true;
         }

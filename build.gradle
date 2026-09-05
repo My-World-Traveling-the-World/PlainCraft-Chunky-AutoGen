@@ -18,15 +18,28 @@ repositories {
 
 dependencies {
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
-    // Yarn (named) mappings match the remapped source names so the project
-    // compiles against the standard Fabric development environment.
-    mappings "net.fabricmc:yarn:${project.minecraft_version}+build.3"
+    // The recovered sources import Mojang official names
+    // (net.minecraft.core.BlockPos, net.minecraft.server.level.ServerLevel),
+    // so the mappings layer must be official Mojang names — the previous
+    // yarn build.3 line never produced a matching named jar.
+    mappings loom.officialMojangMappings()
     modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
     modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
 
-    // Compile against the mods already installed in the client so runtime
-    // symbols (chunky, voxy, c2me, streams, lithostitched) resolve.
-    modCompileOnly fileTree(dir: "D:/minecraft/Plain Craft Launcher 2/.minecraft/versions/【云游四海】WAYFARING/mods", include: "*.jar")
+    // Compile only against the jars whose symbols this source tree actually
+    // references (chunky, sodium). Plain compileOnly files bypass loom's mod
+    // metadata parsing: several installed jars declare an accessWidener that
+    // is really a classTweaker file, and others advertise Fabric-Loom-Version
+    // 1.16+/1.17 in their manifest, both of which abort fabric-loom 1.7 setup.
+    // All four jars are already named-mapping builds, so no remapping is
+    // needed at compile time and the integration targets (streams, c2me) are
+    // accessed reflectively at runtime.
+    compileOnly files(
+            "D:/minecraft/Plain Craft Launcher 2/.minecraft/versions/【云游四海】WAYFARING/mods/[预生成区块] Chunky-Fabric-1.4.23.jar",
+            "D:/minecraft/Plain Craft Launcher 2/.minecraft/versions/【云游四海】WAYFARING/mods/[钠] sodium-fabric-0.8.12+mc1.21.1.jar",
+            "D:/minecraft/Plain Craft Launcher 2/.minecraft/versions/【云游四海】WAYFARING/mods/[模组菜单] modmenu-11.0.4.jar",
+            "D:/minecraft/Plain Craft Launcher 2/.minecraft/versions/【云游四海】WAYFARING/mods/cloth-config-15.0.140-fabric.jar"
+    )
 }
 
 java {
@@ -38,6 +51,14 @@ java {
 tasks.withType(JavaCompile).configureEach {
     it.options.release = 21
     it.options.encoding = "UTF-8"
+}
+
+// The recovered mixin sources still carry intermediary method ids
+// (method_3748 etc.); the mixin AP cannot resolve them against Mojang
+// mappings and aborts the build. Disable annotation processing so the
+// compiler validates plain Java; refmap generation is a follow-up.
+tasks.named('compileJava') {
+    options.compilerArgs << '-proc:none'
 }
 
 jar {

@@ -1,28 +1,33 @@
 package net.minecraft;
 
+// Converted from the yarn-named recovery source (81dac84) to Mojang official
+// names so it compiles against the same mappings as the rest of the tree.
+// The reflective field id "field_35614" is preserved verbatim: it is looked
+// up at runtime exactly as in the shipped client jar.
+
 import java.lang.reflect.Field;
 import java.util.List;
 import java.util.function.Supplier;
 import local.plaincraftchunkyautogen.SurfaceBiomeRulePlan;
 import local.plaincraftchunkyautogen.SurfaceRuleCompileOptimizerTelemetry;
-import net.minecraft.block.BlockState;
-import net.minecraft.registry.entry.RegistryEntry;
-import net.minecraft.world.biome.Biome;
-import net.minecraft.world.gen.surfacebuilder.MaterialRules;
+import net.minecraft.core.Holder;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.SurfaceRules;
 
-public final class PlainCraftBiomeFilteredSequenceRule implements MaterialRules.BlockStateRule {
+public final class PlainCraftBiomeFilteredSequenceRule implements SurfaceRules.StateRule {
 	private static final int TELEMETRY_SAMPLE_MASK = 65535;
 	private static final ThreadLocal<ContextBiomeSupplier> CONTEXT_BIOME_SUPPLIER = ThreadLocal.withInitial(ContextBiomeSupplier::new);
 	private static volatile Field biomeSupplierField;
-	private final List<MaterialRules.BlockStateRule> sourceRules;
+	private final List<SurfaceRules.StateRule> sourceRules;
 	private final SurfaceBiomeRulePlan plan;
-	private final Supplier<RegistryEntry<Biome>> biomeSupplier;
-	private RegistryEntry<Biome> lastBiome;
+	private final Supplier<Holder<Biome>> biomeSupplier;
+	private Holder<Biome> lastBiome;
 	private int[] lastCandidates;
-	private MaterialRules.BlockStateRule lastSingleCandidate;
+	private SurfaceRules.StateRule lastSingleCandidate;
 	private int telemetrySampleCounter;
 
-	private PlainCraftBiomeFilteredSequenceRule(List<MaterialRules.BlockStateRule> list, SurfaceBiomeRulePlan surfaceBiomeRulePlan, Supplier<RegistryEntry<Biome>> supplier) {
+	private PlainCraftBiomeFilteredSequenceRule(List<SurfaceRules.StateRule> list, SurfaceBiomeRulePlan surfaceBiomeRulePlan, Supplier<Holder<Biome>> supplier) {
 		this.sourceRules = list;
 		this.plan = surfaceBiomeRulePlan;
 		this.biomeSupplier = supplier;
@@ -31,9 +36,9 @@ public final class PlainCraftBiomeFilteredSequenceRule implements MaterialRules.
 	public static Object create(List<?> list, SurfaceBiomeRulePlan surfaceBiomeRulePlan, Object object) {
 		try {
 			ContextBiomeSupplier contextBiomeSupplier = CONTEXT_BIOME_SUPPLIER.get();
-			Supplier<RegistryEntry<Biome>> supplier = contextBiomeSupplier.supplier;
+			Supplier<Holder<Biome>> supplier = contextBiomeSupplier.supplier;
 			if (contextBiomeSupplier.context != object || supplier == null) {
-				supplier = (Supplier<RegistryEntry<Biome>>) PlainCraftBiomeFilteredSequenceRule.biomeSupplierField(object).get(object);
+				supplier = (Supplier<Holder<Biome>>) PlainCraftBiomeFilteredSequenceRule.biomeSupplierField(object).get(object);
 				contextBiomeSupplier.context = object;
 				contextBiomeSupplier.supplier = supplier;
 			}
@@ -79,7 +84,7 @@ public final class PlainCraftBiomeFilteredSequenceRule implements MaterialRules.
 		this.telemetrySampleCounter = n4 = this.telemetrySampleCounter + 1 & 0xFFFF;
 		boolean bl2 = n4 == 0;
 		long l = bl2 ? System.nanoTime() : 0L;
-		RegistryEntry<Biome> registryEntry = this.biomeSupplier.get();
+		Holder<Biome> registryEntry = this.biomeSupplier.get();
 		long l2 = bl2 ? System.nanoTime() : 0L;
 		int[] nArray = this.lastCandidates;
 		boolean bl3 = bl = registryEntry != this.lastBiome || nArray == null;
@@ -90,7 +95,7 @@ public final class PlainCraftBiomeFilteredSequenceRule implements MaterialRules.
 		}
 		long l3 = bl2 ? System.nanoTime() : 0L;
 		int n5 = 0;
-		MaterialRules.BlockStateRule blockStateRule = this.lastSingleCandidate;
+		SurfaceRules.StateRule blockStateRule = this.lastSingleCandidate;
 		if (blockStateRule != null) {
 			BlockState blockState = blockStateRule.tryApply(n, n2, n3);
 			if (bl2) {
@@ -115,7 +120,7 @@ public final class PlainCraftBiomeFilteredSequenceRule implements MaterialRules.
 
 	private static final class ContextBiomeSupplier {
 		private Object context;
-		private Supplier<RegistryEntry<Biome>> supplier;
+		private Supplier<Holder<Biome>> supplier;
 
 		private ContextBiomeSupplier() {
 		}

@@ -257,11 +257,17 @@ public final class ChunkyRoadAwareCoordinator {
             return;
         }
         int n = 0;
+        int failed = 0;
         for (Region region : ChunkyRoadAwareCoordinator.plan.regions) {
             String string = ChunkyRoadAwareCoordinator.regionState(object2, region.x, region.z);
             if ("READY".equals(string)) continue;
             ++n;
+            if ("FAILED".equals(string)) ++failed;
             ChunkyRoadAwareCoordinator.invokeRoadWeaver("requestRegion", object2, region.x, region.z);
+        }
+        if (failed > 0 && l - lastFailureLogMillis >= 30000L) {
+            lastFailureLogMillis = l;
+            ChunkyRoadAwareCoordinator.log("Startup Chunky blocked by " + failed + " RoadWeaver region(s) in FAILED state after exhausting retries; Chunky waits for real readiness. Fix the region errors or reset their attempts to allow startup.");
         }
         if (n > 0) {
             ChunkyRoadAwareCoordinator.showPreflightActionBar(object, ChunkyRoadAwareCoordinator.plan.regions.size() - n, ChunkyRoadAwareCoordinator.plan.regions.size());
