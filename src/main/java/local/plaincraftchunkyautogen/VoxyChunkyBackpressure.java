@@ -346,7 +346,36 @@ public final class VoxyChunkyBackpressure {
             int n5 = Settings.readInt(properties, "voxyBackpressureLogSeconds", 5, 1, 60);
             int n6 = Settings.readInt(properties, "chunkyHardMaxWorkingCount", 28, 4, 64);
             int n7 = Settings.readInt(properties, "voxyFinalDrainMaxWaitSeconds", 90, 5, 600);
-            return new Settings(bl, n, n2, (long)n3 * 1000L, n4, (long)n4 * 1000000000L, (long)n5 * 1000000000L, n6, Settings.readInt(properties, "voxyIngestParallelism", 2, 1, 8), Settings.readInt(properties, "voxySectionCreditLimit", n, 128, 8192), Settings.readInt(properties, "voxyEstimatedSectionsPerChunk", 136, 16, 512), (long)Settings.readInt(properties, "voxyBacklogTrendLookaheadMillis", 2000, 0, 10000) * 1000000L, Settings.readBoolean(properties, "voxyFinalDrainEnabled", true), (long)n7 * 1000000000L);
+            return new Settings(bl, n, n2, (long)n3 * 1000L, n4, (long)n4 * 1000000000L, (long)n5 * 1000000000L, n6, Settings.ingestParallelism(properties), Settings.readInt(properties, "voxySectionCreditLimit", n, 128, 8192), Settings.readInt(properties, "voxyEstimatedSectionsPerChunk", 136, 16, 512), (long)Settings.readInt(properties, "voxyBacklogTrendLookaheadMillis", 2000, 0, 10000) * 1000000L, Settings.readBoolean(properties, "voxyFinalDrainEnabled", true), (long)n7 * 1000000000L);
+        }
+
+        private static int ingestParallelism(Properties properties) {
+            String string = properties.getProperty("voxyIngestParallelism");
+            if (string != null) {
+                try {
+                    int n = Integer.parseInt(string.trim());
+                    if (n >= 1 && n <= 8) {
+                        return n;
+                    }
+                }
+                catch (NumberFormatException numberFormatException) {
+                    // 显式值非法时回落到自动推导
+                }
+            }
+            int n2 = Math.max(1, Runtime.getRuntime().availableProcessors());
+            if (n2 <= 4) {
+                return 2;
+            }
+            if (n2 <= 8) {
+                return 3;
+            }
+            if (n2 <= 16) {
+                return 4;
+            }
+            if (n2 <= 32) {
+                return 6;
+            }
+            return 8;
         }
 
         private static boolean readBoolean(Properties properties, String string, boolean bl) {
