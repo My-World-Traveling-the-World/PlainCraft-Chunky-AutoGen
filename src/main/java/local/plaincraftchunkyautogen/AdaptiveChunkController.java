@@ -161,7 +161,7 @@ public final class AdaptiveChunkController {
     }
 
     public static String activeTaskDimensions() {
-        return ((ConcurrentHashMap.CollectionView)((Object)ACTIVE_TASK_DIMENSIONS.keySet())).toString();
+        return ACTIVE_TASK_DIMENSIONS.keySet().toString();
     }
 
     public static void setRoadReadinessPreflightActive(boolean bl) {
@@ -344,8 +344,16 @@ public final class AdaptiveChunkController {
 
     static int targetBackgroundWorkers(BackgroundWork backgroundWork, int n, boolean bl, boolean bl2, boolean bl3, boolean bl4, boolean bl5) {
         int n2 = Math.max(1, n);
-        if (bl3 || bl4) {
+        if (bl3) {
             return 1;
+        }
+        if (bl4) {
+            // tick critical 时 Streams 必须保留最小消化能力(2),不能压到 1:
+            // 压到 1 会让 runtime prewarm 队列(57 个 plate 级)迟迟清不完,
+            // 每个 plate 持续产生脏 chunk → autosave 写盘时间暴涨 → tick 更
+            // critical,形成"压力→更慢→更压"的正反馈死循环。尽快消化完 plate
+            // 才能止住脏数据堆积。ROAD 保持 1(道路 worker 有独立死锁下限)。
+            return backgroundWork == BackgroundWork.STREAMS ? 2 : 1;
         }
         if (bl2) {
             return Math.min(n2, 2);
@@ -652,10 +660,10 @@ public final class AdaptiveChunkController {
             double d2 = serverTickEwmaNanos / 1000000.0;
             if (AdaptiveChunkController.turboModeActive()) {
                 boolean bl;
-                var10_7 = AdaptiveChunkController.heapRatio();
-                n = d2 >= AdaptiveChunkController.SETTINGS.criticalTickMillis || var10_7 >= AdaptiveChunkController.SETTINGS.criticalHeapRatio ? 1 : 0;
-                boolean bl2 = n != 0 || d2 >= AdaptiveChunkController.SETTINGS.targetTickMillis || var10_7 >= AdaptiveChunkController.SETTINGS.targetHeapRatio;
-                boolean bl3 = bl = (d2 == 0.0 || d2 <= AdaptiveChunkController.SETTINGS.targetTickMillis - 5.0) && var10_7 <= AdaptiveChunkController.SETTINGS.healthyHeapRatio;
+                double heapRatio = AdaptiveChunkController.heapRatio();
+                n = d2 >= AdaptiveChunkController.SETTINGS.criticalTickMillis || heapRatio >= AdaptiveChunkController.SETTINGS.criticalHeapRatio ? 1 : 0;
+                boolean bl2 = n != 0 || d2 >= AdaptiveChunkController.SETTINGS.targetTickMillis || heapRatio >= AdaptiveChunkController.SETTINGS.targetHeapRatio;
+                boolean bl3 = bl = (d2 == 0.0 || d2 <= AdaptiveChunkController.SETTINGS.targetTickMillis - 5.0) && heapRatio <= AdaptiveChunkController.SETTINGS.healthyHeapRatio;
                 if (n != 0) {
                     n3 = Math.max(AdaptiveChunkController.SETTINGS.minimumWorkingCount, Math.min(n2 - 3, n2 / 2));
                 } else if (bl2) {
@@ -668,8 +676,8 @@ public final class AdaptiveChunkController {
                 n3 = AdaptiveChunkController.SETTINGS.maximumWorkingCount;
             } else {
                 boolean bl;
-                var10_7 = taskBaselineFrameTimeNanos > 0.0 ? 1.0E9 / taskBaselineFrameTimeNanos : AdaptiveChunkController.SETTINGS.minimumTargetFps;
-                double d3 = Math.min(var10_7, Math.max(AdaptiveChunkController.SETTINGS.minimumTargetFps, var10_7 * AdaptiveChunkController.SETTINGS.preserveFpsRatio));
+                double targetFps = taskBaselineFrameTimeNanos > 0.0 ? 1.0E9 / taskBaselineFrameTimeNanos : AdaptiveChunkController.SETTINGS.minimumTargetFps;
+                double d3 = Math.min(targetFps, Math.max(AdaptiveChunkController.SETTINGS.minimumTargetFps, targetFps * AdaptiveChunkController.SETTINGS.preserveFpsRatio));
                 double d4 = 1.0E9 / Math.max(1.0, d3);
                 double d5 = d > 0.0 ? d / d4 : 0.0;
                 boolean bl4 = d5 >= 1.35 || d2 >= AdaptiveChunkController.SETTINGS.criticalTickMillis;
@@ -943,9 +951,10 @@ public final class AdaptiveChunkController {
             if (object4 == null) {
                 object3 = optionsField;
                 if (object3 == null) {
-                    object3 = object.getClass().getDeclaredField("field_1690");
-                    ((Field)object3).setAccessible(true);
-                    optionsField = object3;
+                    Field optionsF = object.getClass().getDeclaredField("field_1690");
+                    optionsF.setAccessible(true);
+                    optionsField = optionsF;
+                    object3 = optionsF;
                 }
                 object2 = ((Field)object3).get(object);
                 Field field = maxFpsField;
