@@ -18,6 +18,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 import local.plaincraftchunkyautogen.BenchmarkMetadata;
 import local.plaincraftchunkyautogen.ChunkyPressureGuardian;
@@ -38,6 +39,23 @@ public final class AdaptiveChunkController {
     private static final long BACKGROUND_BUDGET_INCREASE_NANOS = 1500000000L;
     private static final long BACKGROUND_BUDGET_DECREASE_NANOS = 2000000000L;
     private static final long BACKGROUND_BUDGET_LOG_NANOS = 5000000000L;
+    /**
+     * 0.7.19：硬内存闸门的强制逃生口。
+     *
+     * <p>2026-09-12 真机事故：堆长期贴顶（`-Xmx8499m`，实测 08:05 起 75 次采样全部 ≥8159 MiB）
+     * 时 {@code hardMemoryEmergency()} 会持续停发许可；而"解除停发"的唯一途径是堆降下来，
+     * 堆要降下来又必须让在飞区块完成 —— 于是形成封闭死锁：Chunky 从 09:04:55 起彻底静默
+     * 29 分钟，cps 由 300+ 单调衰减到 0.9，最终 OOM。</p>
+     *
+     * <p>本逃生口给停发加上<b>时间维度</b>：连续停发超过该阈值就强制放行<b>一个批次</b>
+     * （不是解除整个闸门）。放行批次仍受 {@code GLOBAL_IN_FLIGHT} 与令牌桶约束，
+     * 且每次放行后重置计时，因此最多让在飞数量回到当前窗口上限附近，不会一次性涌入。</p>
+     */
+    private static final long MEMORY_GATE_ESCAPE_NANOS = 30000000000L;
+    /** 连续停发的起始时刻；0 表示当前未处于停发状态。 */
+    private static final AtomicLong MEMORY_GATE_SUSPEND_SINCE = new AtomicLong();
+    /** 逃生口生效次数，便于真机取证时确认它是否被触发。 */
+    private static final AtomicLong MEMORY_GATE_ESCAPES = new AtomicLong();
     private static volatile Settings SETTINGS = Settings.load();
     private static final AtomicInteger GLOBAL_IN_FLIGHT = new AtomicInteger();
     private static final Set<Thread> COMPLETION_WAITERS = ConcurrentHashMap.newKeySet();
@@ -511,6 +529,8 @@ public final class AdaptiveChunkController {
             }
             ChunkyPressureGuardian.stop();
             PlayerChunkPriorityGuard.reset();
+            // 0.7.19：任务结束重置逃生口计时，避免跨任务残留把下一局的首批误放行。
+            MEMORY_GATE_SUSPEND_SINCE.set(0L);
             currentWorkingCount = requestedWorkingCount;
             startupRampWorkingCount = AdaptiveChunkController.SETTINGS.minimumWorkingCount;
             lastGuaranteedFloor = AdaptiveChunkController.SETTINGS.minimumWorkingCount;
@@ -577,22 +597,50 @@ public final class AdaptiveChunkController {
             Object object;
             VoxySaveBackpressure.refreshPressure();
             VoxyChunkyBackpressure.currentBacklog();
+            // 0.7.19：Chunky 运行中的周期内存分解采样（含 direct/mapped/GC 与临界堆转储）。
+            // 挂在准入路径上，天然随 Chunky 活跃度驱动，无需额外线程。
+            TaskMemoryTelemetry.maybeSamplePeriodic();
             boolean bl = AdaptiveChunkController.turboModeActive();
             boolean bl2 = AdaptiveChunkController.playerProtectionApplies();
-            if (bl2 && PlayerChunkPriorityGuard.isInteractionActive() || !bl && ChunkyPressureGuardian.shouldSuspendAdmissions() || bl && AdaptiveChunkController.hardMemoryEmergency()) {
+            boolean gateClosed = bl2 && PlayerChunkPriorityGuard.isInteractionActive()
+                    || !bl && ChunkyPressureGuardian.shouldSuspendAdmissions()
+                    || bl && AdaptiveChunkController.hardMemoryEmergency();
+            if (gateClosed) {
                 if (Thread.interrupted()) {
                     throw new InterruptedException();
                 }
-                object = Thread.currentThread();
-                COMPLETION_WAITERS.add((Thread)object);
-                try {
-                    LockSupport.parkNanos(AdaptiveChunkController.SETTINGS.permitPollNanos);
+                // 0.7.19 逃生口：连续停发超过阈值就放行一个批次，避免"停发→区块完不成→
+                // 堆不降→继续停发"的封闭死锁（2026-09-12 真机实测卡死 29 分钟）。
+                // 只放行一批：下方仍走 GLOBAL_IN_FLIGHT / 令牌桶的正常准入判断。
+                long now = System.nanoTime();
+                long since = MEMORY_GATE_SUSPEND_SINCE.compareAndExchange(0L, now);
+                boolean escape = since != 0L;
+                if (escape) {
+                    long held = now - since;
+                    escape = held >= MEMORY_GATE_ESCAPE_NANOS;
+                    if (escape) {
+                        MEMORY_GATE_SUSPEND_SINCE.set(now);
+                        long count = MEMORY_GATE_ESCAPES.incrementAndGet();
+                        DiagnosticLog.infof(
+                                "[PlainCraft Chunky AutoGen] Admission gate escape #%d engaged after %.1fs of continuous suspension; releasing one batch (heap=%.0f%%).%n",
+                                count, held / 1.0E9, AdaptiveChunkController.heapRatio() * 100.0);
+                    }
+                }
+                if (!escape) {
+                    object = Thread.currentThread();
+                    COMPLETION_WAITERS.add((Thread)object);
+                    try {
+                        LockSupport.parkNanos(AdaptiveChunkController.SETTINGS.permitPollNanos);
+                    }
+                    finally {
+                        COMPLETION_WAITERS.remove(object);
+                    }
                     continue;
                 }
-                finally {
-                    COMPLETION_WAITERS.remove(object);
-                    continue;
-                }
+                // 逃生口放行：不 continue，落到下方正常准入逻辑。
+            } else {
+                // 闸门已开，停发计时清零。
+                MEMORY_GATE_SUSPEND_SINCE.set(0L);
             }
             object = PipelinePhaseController.currentPhase();
             VoxySaveBatchScheduler.requestEmergencyDrain();
