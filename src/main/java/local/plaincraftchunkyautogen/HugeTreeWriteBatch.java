@@ -114,22 +114,18 @@ public final class HugeTreeWriteBatch {
     private static void writerLoop() {
         while (true) {
             try {
-                block4: while (true) {
-                    ArrayList<QueuedBatch> arrayList = new ArrayList<QueuedBatch>(32);
-                    arrayList.add(WRITE_QUEUE.take());
-                    LockSupport.parkNanos(2000000L);
-                    WRITE_QUEUE.drainTo(arrayList, 31);
-                    LinkedHashMap<Path, List> linkedHashMap = new LinkedHashMap<Path, List>();
-                    for (QueuedBatch queuedBatch : arrayList) {
-                        linkedHashMap.computeIfAbsent(HugeTreeWriteBatch.walRoot(queuedBatch.batch), path -> new ArrayList()).add(queuedBatch);
-                    }
-                    Iterator<Object> iterator = linkedHashMap.values().iterator();
-                    while (true) {
-                        if (!iterator.hasNext()) continue block4;
-                        List list = (List)iterator.next();
-                        HugeTreeWriteBatch.process(list);
-                    }
-                    break;
+                ArrayList<QueuedBatch> arrayList = new ArrayList<QueuedBatch>(32);
+                arrayList.add(WRITE_QUEUE.take());
+                LockSupport.parkNanos(2000000L);
+                WRITE_QUEUE.drainTo(arrayList, 31);
+                LinkedHashMap<Path, List> linkedHashMap = new LinkedHashMap<Path, List>();
+                for (QueuedBatch queuedBatch : arrayList) {
+                    linkedHashMap.computeIfAbsent(HugeTreeWriteBatch.walRoot(queuedBatch.batch), path -> new ArrayList()).add(queuedBatch);
+                }
+                Iterator<List> iterator = linkedHashMap.values().iterator();
+                while (iterator.hasNext()) {
+                    List list = (List)iterator.next();
+                    HugeTreeWriteBatch.process(list);
                 }
             }
             catch (InterruptedException interruptedException) {
@@ -140,7 +136,6 @@ public final class HugeTreeWriteBatch {
                 System.err.println("[PlainCraft Chunky AutoGen] Huge Trees WAL writer loop recovered from: " + String.valueOf(throwable));
                 continue;
             }
-            break;
         }
     }
 
@@ -219,11 +214,34 @@ public final class HugeTreeWriteBatch {
         try (Stream<Path> stream = Files.list(path2);){
             List<Path> list = stream.filter(path -> path.getFileName().toString().endsWith(".wal")).sorted().toList();
             for (Path path3 : list) {
-                Journal journal = HugeTreeWriteBatch.readJournal(path3);
-                HugeTreeWriteBatch.restoreOriginalSizes(journal.originalSizes);
-                HugeTreeWriteBatch.commitEntries(journal.entries);
-                Files.deleteIfExists(path3);
-                System.out.println("[PlainCraft Chunky AutoGen] Recovered Huge Trees write transaction: " + String.valueOf(path3.getFileName()));
+                try {
+                    Journal journal = HugeTreeWriteBatch.readJournal(path3);
+                    HashSet<Path> hashSet = new HashSet<Path>();
+                    HugeTreeWriteBatch.restoreOriginalSizes(journal.originalSizes, hashSet);
+                    if (hashSet.isEmpty()) {
+                        HugeTreeWriteBatch.commitEntries(journal.entries);
+                    } else {
+                        LinkedHashMap<Path, Entry> linkedHashMap = new LinkedHashMap<Path, Entry>(journal.entries);
+                        linkedHashMap.keySet().removeAll(hashSet);
+                        HugeTreeWriteBatch.commitEntries(linkedHashMap);
+                    }
+                    Files.deleteIfExists(path3);
+                    System.out.println("[PlainCraft Chunky AutoGen] Recovered Huge Trees write transaction: " + String.valueOf(path3.getFileName()));
+                }
+                catch (Throwable throwable) {
+                    // One unreadable transaction must never block the queue forever: quarantine it
+                    // and carry on. (This used to be a hard stop that also left RECOVERED_ROOTS
+                    // unset, which wedged every later batch on the same journal.)
+                    System.err.println("[PlainCraft Chunky AutoGen] Huge Trees WAL quarantined an unrecoverable transaction " + String.valueOf(path3.getFileName()) + ": " + String.valueOf(throwable));
+                    try {
+                        Path path4 = path2.resolve("skipped");
+                        Files.createDirectories(path4, new FileAttribute[0]);
+                        Files.move(path3, path4.resolve(path3.getFileName()), StandardCopyOption.REPLACE_EXISTING);
+                    }
+                    catch (Throwable throwable2) {
+                        System.err.println("[PlainCraft Chunky AutoGen] Huge Trees WAL could not quarantine " + String.valueOf(path3.getFileName()) + ": " + String.valueOf(throwable2));
+                    }
+                }
             }
         }
         RECOVERED_ROOTS.add(path2);
@@ -288,7 +306,7 @@ public final class HugeTreeWriteBatch {
     /*
      * WARNING - Removed try catching itself - possible behaviour change.
      */
-    private static void restoreOriginalSizes(Map<Path, Long> map) throws Exception {
+    private static void restoreOriginalSizes(Map<Path, Long> map, Set<Path> set) throws Exception {
         for (Map.Entry<Path, Long> entry : map.entrySet()) {
             Path path = entry.getKey();
             long l = entry.getValue();
@@ -313,7 +331,15 @@ public final class HugeTreeWriteBatch {
                         continue;
                     }
                 }
-                throw new IllegalStateException("Cannot restore missing Huge Trees file: " + String.valueOf(path));
+                // The journal says this file existed, but on disk it is gone. That happens when a
+                // replace is interrupted between removing the old file and putting the new one in
+                // place, or when something outside the game deletes it. Throwing here used to abort
+                // the whole recovery before the journal was cleared, so every later write re-ran the
+                // same failure forever and no Huge Trees data was saved again. Drop the path from
+                // this replay instead: the Huge Trees scanner rebuilds a missing data file, and we
+                // must never append onto a file that is no longer there.
+                set.add(path);
+                System.err.println("[PlainCraft Chunky AutoGen] Huge Trees journal expects a file that is missing, dropping it from this replay: " + String.valueOf(path));
             }
             finally {
                 HugeTreeWriteBatch.releaseFileLock(path, reentrantLock);
@@ -390,7 +416,17 @@ public final class HugeTreeWriteBatch {
             Files.move(path, path2, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         }
         catch (AtomicMoveNotSupportedException atomicMoveNotSupportedException) {
-            Files.move(path, path2, StandardCopyOption.REPLACE_EXISTING);
+            // Never fall back to a plain move here: on Windows the non-atomic path removes the
+            // target before renaming, so a crash inside that window leaves the target missing
+            // while the journal still expects it (that is the state that wedged the queue).
+            // Overwrite the target in place instead -- it always stays present, so recovery can
+            // still roll it back (truncate) or replay it.
+            try (FileChannel fileChannel = FileChannel.open(path, StandardOpenOption.READ);
+                 FileChannel fileChannel2 = FileChannel.open(path2, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING);){
+                fileChannel.transferTo(0L, fileChannel.size(), fileChannel2);
+                fileChannel2.force(true);
+            }
+            Files.deleteIfExists(path);
         }
     }
 
