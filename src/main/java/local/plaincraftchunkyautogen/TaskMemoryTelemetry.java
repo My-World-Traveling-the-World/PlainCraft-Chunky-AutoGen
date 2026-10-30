@@ -61,6 +61,30 @@ public final class TaskMemoryTelemetry {
     private static final double HEAP_DUMP_RATIO = 0.97;
 
     /**
+     * 0.7.34：堆转储的绝对上限。超过该值直接放弃转储。
+     *
+     * <p><b>2026-09-16 真机铁证</b>：原实现在堆贴顶时调 {@code dumpHeap} 写 hprof，
+     * 实测在 16.8 GB 堆上<b>冻结 JVM 52.4 秒</b>（日志 {@code Can't keep up! Running
+     * 52180ms}，并直接触发了一次 {@code Admission gate escape}）；群友在 21.5 GB
+     * 堆上是 <b>151 + 74 秒</b>。而 ZGC 下 hprof <b>必然截断</b>（{@code Merged heap
+     * dump is incomplete}）—— 本地 7 份 hprof（41.32 GB）全部截断，没有一份可用。
+     * 即该功能<b>只有冻结，没有产出</b>。</p>
+     *
+     * <p>故加此闸门：堆超过 {@value #HEAP_DUMP_MAX_HEAP_BYTES_TEXT} 时跳过转储。
+     * 数值取 8 GiB —— 明显高于正常游玩水位，又远低于会冻住 JVM 的量级。</p>
+     */
+    private static final long HEAP_DUMP_MAX_HEAP_BYTES = 8L * 1024L * 1024L * 1024L;
+    private static final String HEAP_DUMP_MAX_HEAP_BYTES_TEXT = "8 GiB";
+
+    /**
+     * 0.7.34：转储所需磁盘余量的安全系数（要求可用空间 >= 堆用量 × 该系数）。
+     *
+     * <p>写 hprof 时文件大小约等于堆用量；余量不足会让 dump 中途失败，既白冻一次
+     * 又可能留下半截文件。</p>
+     */
+    private static final double HEAP_DUMP_FREE_SPACE_FACTOR = 1.2;
+
+    /**
      * 堆逼近上限时请求一次堆转储，作为「6.6GB 到底被谁占着」的取证手段。
      *
      * <p>2026-09-12 事故因未生成 dump（{@code -XX:HeapDumpPath} 目录为空）而无法定性，
@@ -73,9 +97,33 @@ public final class TaskMemoryTelemetry {
             long max = snapshot.heapMax > 0L ? snapshot.heapMax : snapshot.heapCommitted;
             if (max <= 0L) return;
             if ((double) snapshot.heapUsed / (double) max < HEAP_DUMP_RATIO) return;
-            if (!HEAP_DUMP_REQUESTED.compareAndSet(false, true)) return;
+
+            // 0.7.34：转储前的两道闸门 —— 见 HEAP_DUMP_MAX_HEAP_BYTES / FREE_SPACE_FACTOR。
+            // 顺序刻意放在 CAS 之前：被闸门拦下时不得消耗"只 dump 一次"的资格，
+            // 否则堆降下来之后反而再也 dump 不了。
+            if (snapshot.heapUsed > HEAP_DUMP_MAX_HEAP_BYTES) {
+                DiagnosticLog.infof(
+                        "[PlainCraft Chunky AutoGen] Heap dump skipped: heap=%dMB exceeds the %s safety cap (dumping this size froze the JVM for tens of seconds and ZGC hprof is always truncated anyway).%n",
+                        snapshot.heapUsed / 0x100000L, HEAP_DUMP_MAX_HEAP_BYTES_TEXT);
+                return;
+            }
             java.nio.file.Path dir = java.nio.file.Path.of("plaincraft-dumps");
             java.nio.file.Files.createDirectories(dir);
+            try {
+                long usable = java.nio.file.Files.getFileStore(dir).getUsableSpace();
+                long needed = (long) (snapshot.heapUsed * HEAP_DUMP_FREE_SPACE_FACTOR);
+                if (usable < needed) {
+                    DiagnosticLog.infof(
+                            "[PlainCraft Chunky AutoGen] Heap dump skipped: %dMB free space is below the %dMB required for a %dMB heap.%n",
+                            usable / 0x100000L, needed / 0x100000L, snapshot.heapUsed / 0x100000L);
+                    return;
+                }
+            } catch (Throwable probeFailure) {
+                // 探测失败不阻塞取证：真正的磁盘错误会在 dumpHeap 处再次暴露。
+                DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Heap dump free-space probe failed (continuing): %s.%n", probeFailure.toString());
+            }
+
+            if (!HEAP_DUMP_REQUESTED.compareAndSet(false, true)) return;
             java.nio.file.Path target = dir.resolve("chunky-heap-" + System.currentTimeMillis() + ".hprof");
             com.sun.management.HotSpotDiagnosticMXBean bean = ManagementFactory.getPlatformMXBean(
                     com.sun.management.HotSpotDiagnosticMXBean.class);

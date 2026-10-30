@@ -47,15 +47,30 @@ public final class AdaptiveChunkController {
      * 堆要降下来又必须让在飞区块完成 —— 于是形成封闭死锁：Chunky 从 09:04:55 起彻底静默
      * 29 分钟，cps 由 300+ 单调衰减到 0.9，最终 OOM。</p>
      *
-     * <p>本逃生口给停发加上<b>时间维度</b>：连续停发超过该阈值就强制放行<b>一个批次</b>
+     * <p>本逃生口给停发加上<b>时间维度</b>：连续停发超过该阈值就强制放行一批
      * （不是解除整个闸门）。放行批次仍受 {@code GLOBAL_IN_FLIGHT} 与令牌桶约束，
      * 且每次放行后重置计时，因此最多让在飞数量回到当前窗口上限附近，不会一次性涌入。</p>
+     *
+     * <p><b>0.7.34 真机修正（2026-09-16）</b>：原实现为 {@code 30s} 且每次只放行
+     * <b>一个</b>批次。实测在 419 万区块的大任务下，堆贴顶后闸门持续关闭，
+     * 逃生口以"每 30 秒 1 批"的速率放行 —— 等效吞吐 <b>0.1 cps</b>，与"卡死"
+     * 无异（真机日志：连续 23~128 次 escape，cps 全程 0.1）。28 分钟只推进 0.05%。
+     * 故两处同时放宽：</p>
+     * <ul>
+     *   <li>阈值 {@code 30s -> 5s}：更快越过"恢复无望"的判定；</li>
+     *   <li>放行量 {@code 1 批 -> 当前窗口的 1/4}：用一次性额度（credit）而非
+     *       单批，使在飞数量恢复到窗口的 1/4 附近，吞吐回到可观测区间。</li>
+     * </ul>
+     * <p>额度按"阈值跨越"补发：每跨越一次阈值只补一次（用 CAS 保证唯一），
+     * 额度耗尽后线程重新回到等待分支，因此不会退化成"闸门失效"。</p>
      */
-    private static final long MEMORY_GATE_ESCAPE_NANOS = 30000000000L;
+    private static final long MEMORY_GATE_ESCAPE_NANOS = 5000000000L;
     /** 连续停发的起始时刻；0 表示当前未处于停发状态。 */
     private static final AtomicLong MEMORY_GATE_SUSPEND_SINCE = new AtomicLong();
     /** 逃生口生效次数，便于真机取证时确认它是否被触发。 */
     private static final AtomicLong MEMORY_GATE_ESCAPES = new AtomicLong();
+    /** 0.7.34：本轮到阈值跨越为止剩余的放行额度；每个穿越线程消耗 1。 */
+    private static final AtomicInteger MEMORY_GATE_ESCAPE_CREDITS = new AtomicInteger();
     private static volatile Settings SETTINGS = Settings.load();
     private static final AtomicInteger GLOBAL_IN_FLIGHT = new AtomicInteger();
     private static final Set<Thread> COMPLETION_WAITERS = ConcurrentHashMap.newKeySet();
@@ -363,7 +378,11 @@ public final class AdaptiveChunkController {
     static int targetBackgroundWorkers(BackgroundWork backgroundWork, int n, boolean bl, boolean bl2, boolean bl3, boolean bl4, boolean bl5) {
         int n2 = Math.max(1, n);
         if (bl3) {
-            return 1;
+            // 交互中（开背包/聊天/菜单）不再把 streams 压到 1：原来一打开界面
+            // 世界生成就停摆，关掉后 LOD 要很久才追上。保留 2 —— 与 tick
+            // critical 分支同一理由（不能让 runtime prewarm 队列被饿死）。
+            // ROAD 仍保持 1（道路 worker 有独立死锁下限，见下）。
+            return backgroundWork == BackgroundWork.STREAMS ? 2 : 1;
         }
         if (bl4) {
             // tick critical 时 Streams 必须保留最小消化能力(2),不能压到 1:
@@ -371,18 +390,40 @@ public final class AdaptiveChunkController {
             // 每个 plate 持续产生脏 chunk → autosave 写盘时间暴涨 → tick 更
             // critical,形成"压力→更慢→更压"的正反馈死循环。尽快消化完 plate
             // 才能止住脏数据堆积。ROAD 保持 1(道路 worker 有独立死锁下限)。
-            return backgroundWork == BackgroundWork.STREAMS ? 2 : 1;
+            //
+            // 修复（2026-09-18 真机）：原来这里固定返回 2，而 movingCap 配置
+            // 只作用于 AdaptiveChunkController.adaptedWorkingCount() 那条主路径，
+            // 管不到 Background QoS 的 streams/road 子系统。真机日志因此长期是
+            // 「subsystem=streams workers=5->2 target=2 moving=true」—— 玩家一走动，
+            // 世界生成/河流预热的并发就被钉死在 2，跑图时 LOD 追不上，出现大片
+            // 未加载地形。现在统一改读配置的 movingCap，让"移动时保留多少并发"
+            // 只有一个来源，调参即生效。
+            return backgroundWork == BackgroundWork.STREAMS
+                    ? Math.max(2, movingCapFloor())
+                    : 1;
         }
         if (bl2) {
-            return Math.min(n2, 2);
+            return Math.min(n2, Math.max(2, movingCapFloor()));
         }
         if (bl5) {
-            return Math.min(n2, bl ? 1 : 2);
+            // tick 有压力（超过 adaptiveChunkyTargetTickMillis）：比"移动"更保守，
+            // 但不再直接压到 1~2。压到 1 会让 runtime prewarm 队列清不完，反而
+            // 延长 tick 高位时间。Chunky 活跃时仍让路（返回 1）。
+            return Math.min(n2, bl ? 1 : Math.max(3, movingCapFloor() / 2));
         }
         if (bl && !roadReadinessPreflightActive) {
             return Math.min(n2, backgroundWork == BackgroundWork.ROAD ? 4 : 3);
         }
         return n2;
+    }
+
+    /**
+     * 玩家移动/前台交互时，后台子系统（streams / road）允许保留的并发数。
+     * 直接取配置的 {@code playerChunkPriorityMovingCap}，与主路径同一口径；
+     * 下限 2 以避免把 runtime prewarm 队列饿死（见上方注释说明的死循环）。
+     */
+    private static int movingCapFloor() {
+        return Math.max(2, AdaptiveChunkController.SETTINGS.playerChunkPriorityMovingCap);
     }
 
     public static int filterOpenClAvailablePermits(int n, int n2) {
@@ -531,6 +572,8 @@ public final class AdaptiveChunkController {
             PlayerChunkPriorityGuard.reset();
             // 0.7.19：任务结束重置逃生口计时，避免跨任务残留把下一局的首批误放行。
             MEMORY_GATE_SUSPEND_SINCE.set(0L);
+            // 0.7.34：额度同理清零，否则下一局开局就带着上一局没用完的放行额度。
+            MEMORY_GATE_ESCAPE_CREDITS.set(0);
             currentWorkingCount = requestedWorkingCount;
             startupRampWorkingCount = AdaptiveChunkController.SETTINGS.minimumWorkingCount;
             lastGuaranteedFloor = AdaptiveChunkController.SETTINGS.minimumWorkingCount;
@@ -609,22 +652,28 @@ public final class AdaptiveChunkController {
                 if (Thread.interrupted()) {
                     throw new InterruptedException();
                 }
-                // 0.7.19 逃生口：连续停发超过阈值就放行一个批次，避免"停发→区块完不成→
+                // 0.7.19 逃生口：连续停发超过阈值就放行，避免"停发→区块完不成→
                 // 堆不降→继续停发"的封闭死锁（2026-09-12 真机实测卡死 29 分钟）。
-                // 只放行一批：下方仍走 GLOBAL_IN_FLIGHT / 令牌桶的正常准入判断。
+                // 0.7.34：放行量由"1 批"改为"窗口的 1/4"额度，阈值 30s -> 5s。
                 long now = System.nanoTime();
                 long since = MEMORY_GATE_SUSPEND_SINCE.compareAndExchange(0L, now);
-                boolean escape = since != 0L;
-                if (escape) {
+                boolean escape = false;
+                if (since != 0L) {
                     long held = now - since;
-                    escape = held >= MEMORY_GATE_ESCAPE_NANOS;
-                    if (escape) {
-                        MEMORY_GATE_SUSPEND_SINCE.set(now);
-                        long count = MEMORY_GATE_ESCAPES.incrementAndGet();
-                        DiagnosticLog.infof(
-                                "[PlainCraft Chunky AutoGen] Admission gate escape #%d engaged after %.1fs of continuous suspension; releasing one batch (heap=%.0f%%).%n",
-                                count, held / 1.0E9, AdaptiveChunkController.heapRatio() * 100.0);
+                    if (held >= MEMORY_GATE_ESCAPE_NANOS) {
+                        // CAS 成功者负责补发额度并重置计时；其余线程共享这批额度。
+                        if (MEMORY_GATE_SUSPEND_SINCE.compareAndSet(since, now)) {
+                            int window = AdaptiveChunkController.SETTINGS.maximumWorkingCount;
+                            int credits = Math.max(1, window / 4);
+                            MEMORY_GATE_ESCAPE_CREDITS.set(credits);
+                            long count = MEMORY_GATE_ESCAPES.incrementAndGet();
+                            DiagnosticLog.infof(
+                                    "[PlainCraft Chunky AutoGen] Admission gate escape #%d engaged after %.1fs of continuous suspension; releasing %d batches (heap=%.0f%%).%n",
+                                    count, held / 1.0E9, credits, AdaptiveChunkController.heapRatio() * 100.0);
+                        }
                     }
+                    // 额度 > 0 则本次放行；CAS 失败但额度已被别人补上时同样受益。
+                    escape = MEMORY_GATE_ESCAPE_CREDITS.getAndUpdate(v -> v > 0 ? v - 1 : 0) > 0;
                 }
                 if (!escape) {
                     object = Thread.currentThread();

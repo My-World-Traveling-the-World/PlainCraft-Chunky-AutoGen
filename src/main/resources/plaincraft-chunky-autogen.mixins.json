@@ -45,7 +45,13 @@
     "ServerPlayInteractionPriorityMixin",
     "ChunkyTaskShutdownGuardMixin",
     "ChunkyRoadAwareScheduleMixin",
-    "C2MEOpenCLBatchPolicyMixin"
+    "C2MEOpenCLBatchPolicyMixin",
+    "C2MEOpenCLBlockBufferMixin",
+    "NbtIoFastCompressionMixin",
+    "ChunkyRegionCacheIndexMixin",
+    "ChunkyRegionCacheWorldMixin",
+    "ChunkyRegionCacheRecordMixin",
+    "MinecraftServerStopSaveMixin"
   ],
   "client": [
     "ChunkyBossBarHudMixin",

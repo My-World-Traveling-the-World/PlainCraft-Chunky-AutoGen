@@ -90,7 +90,7 @@ implements ModInitializer {
         int n2 = VoxyChunkyBackpressure.currentBacklog();
         int n3 = VoxySaveBackpressure.currentBacklog();
         boolean bl = AdaptiveChunkController.hasActiveTasks();
-        System.out.println("[PlainCraft Runtime Telemetry] reason=" + string + ", chunky=" + bl + ", heap=" + ExplorationChunkTelemetry.mib(memoryUsage.getUsed()) + "/" + ExplorationChunkTelemetry.mib(memoryUsage.getCommitted()) + "/" + ExplorationChunkTelemetry.mib(memoryUsage.getMax()) + " MiB, nonHeap=" + ExplorationChunkTelemetry.mib(memoryUsage2.getUsed()) + " MiB, direct=" + ExplorationChunkTelemetry.mib(l) + " MiB, voxyOutstanding=" + n + ", voxyIngestBacklog=" + n2 + ", voxySaveBacklog=" + n3 + ", vssServer=" + vssSnapshot.serverActive + ", vssPlayers=" + vssSnapshot.serverPlayers + ", vssActiveGen=" + vssSnapshot.activeGeneration + ", vssSubmitted=" + vssSnapshot.totalSubmitted + ", vssCompleted=" + vssSnapshot.totalCompleted + ", vssTimeouts=" + vssSnapshot.totalTimeouts + ", vssClient=" + vssSnapshot.clientEnabled + ", vssCache=" + vssSnapshot.clientCache + ", vssPending=" + vssSnapshot.clientPending + ", vssQueue=" + vssSnapshot.clientQueue + ", vssDirty=" + vssSnapshot.clientDirty + ", vssReceiveRate=" + ExplorationChunkTelemetry.formatRate(vssSnapshot.receiveRate) + ", vssRequestRate=" + ExplorationChunkTelemetry.formatRate(vssSnapshot.requestRate));
+        System.out.println("[PlainCraft Runtime Telemetry] reason=" + string + ", chunky=" + bl + ", heap=" + ExplorationChunkTelemetry.mib(memoryUsage.getUsed()) + "/" + ExplorationChunkTelemetry.mib(memoryUsage.getCommitted()) + "/" + ExplorationChunkTelemetry.mib(memoryUsage.getMax()) + " MiB, nonHeap=" + ExplorationChunkTelemetry.mib(memoryUsage2.getUsed()) + " MiB, direct=" + ExplorationChunkTelemetry.mib(l) + " MiB, voxyOutstanding=" + n + ", voxyIngestBacklog=" + n2 + ", voxySaveBacklog=" + n3 + ", vssServer=" + vssSnapshot.serverActive + ", vssPlayers=" + vssSnapshot.serverPlayers + ", vssActiveGen=" + vssSnapshot.activeGeneration + ", vssSubmitted=" + vssSnapshot.totalSubmitted + ", vssCompleted=" + vssSnapshot.totalCompleted + ", vssTimeouts=" + vssSnapshot.totalTimeouts + ", vssClient=" + vssSnapshot.clientEnabled + ", vssCache=" + vssSnapshot.clientCache + ", vssPending=" + vssSnapshot.clientPending + ", vssQueue=" + vssSnapshot.clientQueue + ", vssDirty=" + vssSnapshot.clientDirty + ", vssReceiveRate=" + ExplorationChunkTelemetry.formatRate(vssSnapshot.receiveRate) + ", vssRequestRate=" + ExplorationChunkTelemetry.formatRate(vssSnapshot.requestRate) + ", vssColumnQueue=" + vssSnapshot.clientColumnQueue + "/8000, vssMissingVanilla=" + vssSnapshot.missingVanilla + ", vssBudget=" + vssSnapshot.lastBudget + ", vssRing=" + vssSnapshot.confirmedRing + "/" + vssSnapshot.scanRing + "/" + vssSnapshot.lodDistance + ", vssNotGenerated=" + vssSnapshot.totalNotGenerated + ", vssRateLimited=" + vssSnapshot.totalRateLimited);
         for (ServerLevel serverLevel : minecraftServer.method_3738()) {
             if (serverLevel == null) continue;
             ExplorationChunkTelemetry.sampleDimension(serverLevel, string);
@@ -205,6 +205,15 @@ implements ModInitializer {
                 vssSnapshot.clientDirty = VssReflection.integer(object, "getDirtyColumnCount");
                 vssSnapshot.receiveRate = VssReflection.decimal(object, "getReceiveRate");
                 vssSnapshot.requestRate = VssReflection.decimal(object, "getRequestRate");
+                // 2026-09-19 诊断增强：LOD 不出来时，必须能直接看到 VSS 预算被谁压掉。
+                vssSnapshot.clientColumnQueue = VssReflection.staticInteger(clazz, "getQueuedColumnCount");
+                vssSnapshot.missingVanilla = VssReflection.integer(object, "getMissingVanillaChunks");
+                vssSnapshot.lastBudget = VssReflection.integer(object, "getLastBudget");
+                vssSnapshot.confirmedRing = VssReflection.integer(object, "getConfirmedRing");
+                vssSnapshot.scanRing = VssReflection.integer(object, "getScanRing");
+                vssSnapshot.lodDistance = VssReflection.integer(object, "getEffectiveLodDistanceChunks");
+                vssSnapshot.totalNotGenerated = VssReflection.number(object, "getTotalNotGenerated");
+                vssSnapshot.totalRateLimited = VssReflection.number(object, "getTotalRateLimited");
             }
             catch (ClassNotFoundException classNotFoundException) {
                 this.clientUnavailable = true;
@@ -224,6 +233,17 @@ implements ModInitializer {
                 return collection.size();
             }
             return -1;
+        }
+
+        /** 读取静态 getter，例如 {@code VSSClientNetworking.getQueuedColumnCount()}。 */
+        private static int staticInteger(Class<?> clazz, String string) {
+            try {
+                Object result = clazz.getMethod(string, new Class[0]).invoke(null, new Object[0]);
+                return result instanceof Number ? ((Number) result).intValue() : -1;
+            }
+            catch (ReflectiveOperationException | RuntimeException throwable) {
+                return -1;
+            }
         }
 
         private static int integer(Object object, String string) throws ReflectiveOperationException {
@@ -277,6 +297,15 @@ implements ModInitializer {
         private int clientDirty = -1;
         private double receiveRate = -1.0;
         private double requestRate = -1.0;
+        // 2026-09-19 诊断增强：用于定位「LOD 不出来」到底卡在预算哪一环。
+        private int clientColumnQueue = -1;
+        private int missingVanilla = -1;
+        private int lastBudget = -1;
+        private int confirmedRing = -1;
+        private int scanRing = -1;
+        private int lodDistance = -1;
+        private long totalNotGenerated = -1L;
+        private long totalRateLimited = -1L;
 
         private VssSnapshot() {
         }

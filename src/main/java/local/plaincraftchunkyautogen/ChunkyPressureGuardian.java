@@ -22,6 +22,8 @@ public final class ChunkyPressureGuardian {
     private static final Path EXTERNAL_STATE = Path.of("config", "plaincraft-chunky-external-guard.properties");
     private static volatile Limits limits = Limits.defaults();
     private static volatile int publishedCap = ChunkyPressureGuardian.limits.maximumWorkingCount;
+    /** 诊断用：上次打印"为什么压住 cap 不往上爬"的时间。 */
+    private static volatile long lastHoldLogNanos = Long.MIN_VALUE;
     private static volatile boolean running;
     private static volatile Thread worker;
     private static volatile long lastRecoveryNanos;
@@ -159,6 +161,17 @@ public final class ChunkyPressureGuardian {
             lastRecoveryNanos = l;
         }
         n4 = ChunkyPressureGuardian.clamp(n4, limits.minimumWorkingCount, limits.maximumWorkingCount);
+        if (n4 == n && n < limits.maximumWorkingCount && (bl || bl2)
+                && l - lastHoldLogNanos >= 10000000000L) {
+            lastHoldLogNanos = l;
+            System.err.printf(Locale.ROOT, "[PlainCraft Chunky AutoGen] Pressure guardian holding cap=%d/max=%d state=%s tick=%.1fms(target=%.0f) heap=%.0f%%(target=%.0f%%) voxyIngest=%.1fms(mod=%.0f) voxySave=%.1fms(mod=%.0f) voxyPressure=%.2f cpu=%.0f%% external=%s.%n",
+                    n, limits.maximumWorkingCount, string,
+                    d, limits.targetTickMillis,
+                    d2 * 100.0, limits.targetHeapRatio * 100.0,
+                    d6, limits.moderateVoxyLatencyMillis,
+                    d7, limits.moderateVoxyLatencyMillis,
+                    d5, d9 * 100.0, externalState.level.name().toLowerCase(Locale.ROOT));
+        }
         if (n4 != n) {
             publishedCap = n4;
             System.err.printf(Locale.ROOT, "[PlainCraft Chunky AutoGen] Pressure guardian cap %d->%d, state=%s, tick=%.1fms, heap=%.0f%%, ingest=%.2f/%.1fms, save=%.2f/%.1fms, cpu=%.0f%%, external=%s.%n", n, n4, string, d, d2 * 100.0, d3, d6, d4, d7, d9 * 100.0, externalState.level.name().toLowerCase(Locale.ROOT));

@@ -94,6 +94,10 @@ public final class TreePlacerTelemetry {
         ChunkStatusStageTelemetry.logTelemetry();
         HugeTreeDetectionSingleFlight.logTelemetry();
         HugeTreeDetectionPreparationCache.logTelemetry();
+        // 0.7.37：地表规则优化器的遥测此前【从未被调用】（logTelemetry 定义了但没人接），
+        // 于是真机日志里看不到它的任何统计，无法判断「139 层规则树」的开销到底花在哪。
+        // 这里接上；同时新增 biome 缓存命中率一行，用于量化 0.7.37 的优化效果。
+        SurfaceRuleCompileOptimizerTelemetry.logTelemetry();
         DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Tree body budget: acquisitions=%d, waits=%d/%.1fms, records=%d, maxWeight=%d, final=%d/%d.%n", TreeBodyBudget.acquisitions(), TreeBodyBudget.waits(), TreePlacerTelemetry.millis(TreeBodyBudget.waitNanos()), TreeBodyBudget.records(), TreeBodyBudget.maximumWeight(), TreeBodyBudget.activeWeight(), TreeBodyBudget.currentCapacity());
         DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Tree cache pressure: place=%dKB/%d high/%d evicted, detection=%dKB/%d high/%d evicted.%n", TreePlacerRegionIndex.estimatedBytes() / 1024L, TreePlacerRegionIndex.highWaterRegions(), TreePlacerRegionIndex.evictions(), DetailedDetectionStateIndex.estimatedBytes() / 1024L, DetailedDetectionStateIndex.highWaterRegions(), DetailedDetectionStateIndex.evictions());
         TreeShapeBlueprintCache.clear();

@@ -25,6 +25,9 @@ public final class SurfaceRuleCompileOptimizerTelemetry {
     private static final LongAdder SAMPLED_RULES_TESTED = new LongAdder();
     private static final LongAdder SAMPLED_MATCHES = new LongAdder();
     private static final LongAdder SINGLE_CANDIDATE_FAST_PATHS = new LongAdder();
+    /** 0.7.37：biome 线程级缓存的命中/未命中（未命中 = 真正调用了 biomeSupplier）。 */
+    private static final LongAdder BIOME_CACHE_HITS = new LongAdder();
+    private static final LongAdder BIOME_CACHE_MISSES = new LongAdder();
 
     private SurfaceRuleCompileOptimizerTelemetry() {
     }
@@ -48,6 +51,18 @@ public final class SurfaceRuleCompileOptimizerTelemetry {
         SAMPLED_RULES_TESTED.reset();
         SAMPLED_MATCHES.reset();
         SINGLE_CANDIDATE_FAST_PATHS.reset();
+        BIOME_CACHE_HITS.reset();
+        BIOME_CACHE_MISSES.reset();
+    }
+
+    /** 0.7.37：biome 缓存命中（省下一次 biomeSupplier 调用）。 */
+    public static void onBiomeCacheHit() {
+        BIOME_CACHE_HITS.increment();
+    }
+
+    /** 0.7.37：biome 缓存未命中（真的查了一次 biome）。 */
+    public static void onBiomeCacheMiss() {
+        BIOME_CACHE_MISSES.increment();
     }
 
     public static void onPlanCompiled(int n, int n2) {
@@ -94,6 +109,14 @@ public final class SurfaceRuleCompileOptimizerTelemetry {
         DiagnosticLog.infof("[PlainCraft Chunky AutoGen] SurfaceRule compile optimizer: plans=%d/%d optimized, sourceRules=%d, biomeGuards=%d, candidates=%d builds/%.2f average rules, pruned=%d, factoryFailures=%d.%n", OPTIMIZED_PLANS.sum(), COMPILED_PLANS.sum(), SOURCE_RULES.sum(), BIOME_GUARDED_RULES.sum(), l, l == 0L ? 0.0 : (double)CANDIDATE_RULES.sum() / (double)l, PRUNED_RULES.sum(), FACTORY_FAILURES.sum());
         long l2 = RUNTIME_SAMPLES.sum();
         DiagnosticLog.infof("[PlainCraft Chunky AutoGen] SurfaceRule runtime samples: rate=1/65536, samples=%d, biomeSupplier=%.1fms/%.2fus average, candidateLookup=%.1fms/%.2fus average, rebuilds=%d, cacheHits=%d, ruleLoop=%.1fms/%.2fus average, candidates=%.2f average, tested=%.2f average, matches=%d, singleFastPath=%d/%.2f%%.%n", l2, SurfaceRuleCompileOptimizerTelemetry.millis(BIOME_SUPPLIER_NANOS.sum()), SurfaceRuleCompileOptimizerTelemetry.averageMicros(BIOME_SUPPLIER_NANOS.sum(), l2), SurfaceRuleCompileOptimizerTelemetry.millis(CANDIDATE_LOOKUP_NANOS.sum()), SurfaceRuleCompileOptimizerTelemetry.averageMicros(CANDIDATE_LOOKUP_NANOS.sum(), l2), RUNTIME_CANDIDATE_REBUILDS.sum(), RUNTIME_CANDIDATE_HITS.sum(), SurfaceRuleCompileOptimizerTelemetry.millis(RULE_LOOP_NANOS.sum()), SurfaceRuleCompileOptimizerTelemetry.averageMicros(RULE_LOOP_NANOS.sum(), l2), SurfaceRuleCompileOptimizerTelemetry.average(SAMPLED_CANDIDATES.sum(), l2), SurfaceRuleCompileOptimizerTelemetry.average(SAMPLED_RULES_TESTED.sum(), l2), SAMPLED_MATCHES.sum(), SINGLE_CANDIDATE_FAST_PATHS.sum(), l2 == 0L ? 0.0 : (double)SINGLE_CANDIDATE_FAST_PATHS.sum() * 100.0 / (double)l2);
+        // 0.7.37：biome 线程级缓存的命中率 —— 直接量化「少问了多少次 biome」。
+        // 命中率越高，说明规则树层数（真机实测平均 147 层）带来的重复查询被吃掉得越多。
+        long hits = BIOME_CACHE_HITS.sum();
+        long misses = BIOME_CACHE_MISSES.sum();
+        long lookups = hits + misses;
+        // 注意 %d 与 %f 都是 4 个占位符，参数顺序必须与格式串一一对应：
+        //   hits=%d, misses=%d, hitRate=%.2f%%, savedLookups=%d
+        DiagnosticLog.infof("[PlainCraft Chunky AutoGen] SurfaceRule biome cache: hits=%d, misses=%d, hitRate=%.2f%%, savedLookups=%d.%n", hits, misses, lookups == 0L ? 0.0 : (double)hits * 100.0 / (double)lookups, hits);
     }
 
     private static double millis(long l) {
