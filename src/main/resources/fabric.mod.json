@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "plaincraft-chunky-autogen",
-  "version": "0.7.34-heap-safety-and-gate-escape",
+  "version": "0.7.39-huge-tree-wal-recovery",
   "name": "PlainCraft Chunky AutoGen",
   "description": "PlainCraft production Chunky, C2ME, Voxy and Huge Trees streaming optimizer.",
   "authors": [
