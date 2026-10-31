@@ -36,7 +36,7 @@ dependencies {
     // accessed reflectively at runtime.
     compileOnly files(
             "D:/minecraft/Plain Craft Launcher 2/.minecraft/versions/【云游四海】WAYFARING/mods/[预生成区块] Chunky-Fabric-1.4.23.jar",
-            "D:/minecraft/Plain Craft Launcher 2/.minecraft/versions/【云游四海】WAYFARING/mods/[钠] sodium-fabric-0.8.12+mc1.21.1.jar",
+            "D:/minecraft/Plain Craft Launcher 2/.minecraft/versions/【云游四海】WAYFARING/mods/[钠] sodium-fabric-0.8.13+mc1.21.1.jar",
             "D:/minecraft/Plain Craft Launcher 2/.minecraft/versions/【云游四海】WAYFARING/mods/[模组菜单] modmenu-11.0.4.jar",
             "D:/minecraft/Plain Craft Launcher 2/.minecraft/versions/【云游四海】WAYFARING/mods/cloth-config-15.0.140-fabric.jar"
     )
