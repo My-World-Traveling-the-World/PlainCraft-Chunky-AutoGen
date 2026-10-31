@@ -100,25 +100,25 @@ implements ModInitializer {
             System.out.println("[PlainCraft VSS Telemetry] side=client " + vssSnapshot.clientDiagnostics);
         }
 
-        for (ServerLevel serverLevel : minecraftServer.method_3738()) {
+        for (ServerLevel serverLevel : minecraftServer.getAllLevels()) {
             if (serverLevel == null) continue;
             ExplorationChunkTelemetry.sampleDimension(serverLevel, string);
         }
     }
 
     private static void sampleDimension(ServerLevel serverLevel, String string2) {
-        String string3 = serverLevel.method_27983().method_29177().toString();
-        ServerChunkCache serverChunkCache = serverLevel.method_14178();
-        ChunkMap chunkMap = serverChunkCache.field_17254;
-        DistanceManager distanceManager = chunkMap.method_17263();
-        int n = serverChunkCache.method_14151();
-        int n2 = chunkMap.method_17260();
-        int n3 = serverChunkCache.method_21694();
+        String string3 = serverLevel.dimension().location().toString();
+        ServerChunkCache serverChunkCache = serverLevel.getChunkSource();
+        ChunkMap chunkMap = serverChunkCache.chunkMap;
+        DistanceManager distanceManager = chunkMap.getDistanceManager();
+        int n = serverChunkCache.getLoadedChunksCount();
+        int n2 = chunkMap.size();
+        int n3 = serverChunkCache.getPendingTasksCount();
         int n4 = TICKET_POSITIONS.size(distanceManager);
         int n5 = TICKETS_TO_RELEASE.size(distanceManager);
         int n6 = PENDING_UNLOADS.size(chunkMap);
         int n7 = UNLOAD_QUEUE.size(chunkMap);
-        int n8 = serverLevel.method_18456().size();
+        int n8 = serverLevel.players().size();
         DimensionState dimensionState = DIMENSIONS.computeIfAbsent(string3, string -> new DimensionState());
         int n9 = dimensionState.initialized ? n - dimensionState.lastLoaded : 0;
         dimensionState.initialized = true;
