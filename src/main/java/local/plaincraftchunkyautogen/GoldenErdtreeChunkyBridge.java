@@ -1,6 +1,3 @@
-/*
- * Decompiled with CFR 0.152.
- */
 package local.plaincraftchunkyautogen;
 
 import java.lang.reflect.InvocationTargetException;
@@ -12,240 +9,249 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class GoldenErdtreeChunkyBridge {
-    private static final AtomicLong NOTIFICATIONS = new AtomicLong();
-    private static final AtomicLong MATCHES = new AtomicLong();
-    private static final AtomicLong EXISTING_CHUNKS = new AtomicLong();
-    private static final AtomicLong FAILURES = new AtomicLong();
-    private static volatile Reflection reflection;
-    private static volatile boolean unavailable;
-    private static volatile boolean enabledLogged;
+   private static final AtomicLong NOTIFICATIONS = new AtomicLong();
+   private static final AtomicLong MATCHES = new AtomicLong();
+   private static final AtomicLong EXISTING_CHUNKS = new AtomicLong();
+   private static final AtomicLong FAILURES = new AtomicLong();
+   private static volatile GoldenErdtreeChunkyBridge.Reflection reflection;
+   private static volatile boolean unavailable;
+   private static volatile boolean enabledLogged;
 
-    private GoldenErdtreeChunkyBridge() {
-    }
+   private GoldenErdtreeChunkyBridge() {
+   }
 
-    public static Object chain(Object object2, Object object3, Boolean bl, Object object4) {
-        Target target;
-        CompletionStage completionStage;
-        block10: {
-            block9: {
-                if (!(object4 instanceof CompletionStage)) break block9;
-                completionStage = (CompletionStage)object4;
-                if (!unavailable) break block10;
+   public static Object chain(Object var0, Object var1, Boolean var2, Object var3) {
+      if (var3 instanceof CompletionStage var4 && !unavailable) {
+         GoldenErdtreeChunkyBridge.Target var5;
+         try {
+            var5 = target(var0, var1);
+            if (!Boolean.TRUE.equals(var5.access.isChunkyTreeChunk.invoke(null, var5.serverLevel, var5.chunkX, var5.chunkZ))) {
+               return var3;
             }
-            return object4;
-        }
-        try {
-            target = GoldenErdtreeChunkyBridge.target(object2, object3);
-            if (!Boolean.TRUE.equals(target.access.isChunkyTreeChunk.invoke(null, target.serverLevel, target.chunkX, target.chunkZ))) {
-                return object4;
-            }
-        }
-        catch (ClassNotFoundException classNotFoundException) {
+         } catch (ClassNotFoundException var7) {
             unavailable = true;
             System.out.println("[PlainCraft Chunky AutoGen] Golden Erdtree bridge inactive: sapling mod is not installed.");
-            return object4;
-        }
-        catch (Throwable throwable) {
+            return var3;
+         } catch (Throwable var8) {
             FAILURES.incrementAndGet();
-            System.err.println("[PlainCraft Chunky AutoGen] Golden Erdtree target check failed: " + String.valueOf(GoldenErdtreeChunkyBridge.unwrap(throwable)));
-            return object4;
-        }
-        if (Boolean.TRUE.equals(bl)) {
+            System.err.println("[PlainCraft Chunky AutoGen] Golden Erdtree target check failed: " + unwrap(var8));
+            return var3;
+         }
+
+         if (Boolean.TRUE.equals(var2)) {
             EXISTING_CHUNKS.incrementAndGet();
-        }
-        return completionStage.thenCompose(object -> GoldenErdtreeChunkyBridge.request(target));
-    }
+         }
 
-    public static void reset() {
-        NOTIFICATIONS.set(0L);
-        MATCHES.set(0L);
-        EXISTING_CHUNKS.set(0L);
-        FAILURES.set(0L);
-    }
+         return var4.thenCompose(var1x -> request(var5));
+      }
 
-    public static void logSummary() {
-        if (!enabledLogged && unavailable) {
-            return;
-        }
-        System.out.printf("[PlainCraft Chunky AutoGen] Golden Erdtree bridge: notifications=%d, matches=%d, existingChunks=%d, failures=%d.%n", NOTIFICATIONS.get(), MATCHES.get(), EXISTING_CHUNKS.get(), FAILURES.get());
-    }
+      return var3;
+   }
 
-    private static CompletionStage<Void> request(Target target) {
-        CompletableFuture<Void> completableFuture = new CompletableFuture<Void>();
-        try {
-            target.execute.invoke(target.server, () -> GoldenErdtreeChunkyBridge.invokeManager(target.access, target.serverLevel, target.chunkX, target.chunkZ, completableFuture));
-        }
-        catch (Throwable throwable) {
-            FAILURES.incrementAndGet();
-            System.err.println("[PlainCraft Chunky AutoGen] Golden Erdtree bridge request failed: " + String.valueOf(GoldenErdtreeChunkyBridge.unwrap(throwable)));
-            completableFuture.completeExceptionally(GoldenErdtreeChunkyBridge.unwrap(throwable));
-        }
-        return completableFuture;
-    }
+   public static void reset() {
+      NOTIFICATIONS.set(0L);
+      MATCHES.set(0L);
+      EXISTING_CHUNKS.set(0L);
+      FAILURES.set(0L);
+   }
 
-    private static Target target(Object object, Object object2) throws ReflectiveOperationException {
-        Reflection reflection = GoldenErdtreeChunkyBridge.reflection(object, object2);
-        Object object3 = reflection.getSelection.invoke(object, new Object[0]);
-        Object object4 = reflection.selectionWorld.invoke(object3, new Object[0]);
-        WorldAccess worldAccess = reflection.worldAccess(object4);
-        Object object5 = worldAccess.getWorld.invoke(object4, new Object[0]);
-        Object object6 = worldAccess.getServer.invoke(object5, new Object[0]);
-        int n = ((Number)reflection.coordinateX.invoke(object2, new Object[0])).intValue();
-        int n2 = ((Number)reflection.coordinateZ.invoke(object2, new Object[0])).intValue();
-        return new Target(reflection, worldAccess.execute, object5, object6, n, n2);
-    }
+   public static void logSummary() {
+      if (enabledLogged || !unavailable) {
+         System.out
+            .printf(
+               "[PlainCraft Chunky AutoGen] Golden Erdtree bridge: notifications=%d, matches=%d, existingChunks=%d, failures=%d.%n",
+               NOTIFICATIONS.get(),
+               MATCHES.get(),
+               EXISTING_CHUNKS.get(),
+               FAILURES.get()
+            );
+      }
+   }
 
-    private static void invokeManager(Reflection reflection, Object object2, int n, int n2, CompletableFuture<Void> completableFuture) {
-        NOTIFICATIONS.incrementAndGet();
-        try {
-            Object object3 = reflection.onChunkyChunkAvailable.invoke(null, object2, n, n2);
-            if (!(object3 instanceof CompletionStage)) {
-                throw new IllegalStateException("Golden Erdtree Chunky API did not return CompletionStage");
+   private static CompletionStage<Void> request(GoldenErdtreeChunkyBridge.Target var0) {
+      CompletableFuture var1 = new CompletableFuture();
+
+      try {
+         var0.execute.invoke(var0.server, (Runnable)() -> invokeManager(var0.access, var0.serverLevel, var0.chunkX, var0.chunkZ, var1));
+      } catch (Throwable var3) {
+         FAILURES.incrementAndGet();
+         System.err.println("[PlainCraft Chunky AutoGen] Golden Erdtree bridge request failed: " + unwrap(var3));
+         var1.completeExceptionally(unwrap(var3));
+      }
+
+      return var1;
+   }
+
+   private static GoldenErdtreeChunkyBridge.Target target(Object var0, Object var1) throws ReflectiveOperationException {
+      GoldenErdtreeChunkyBridge.Reflection var2 = reflection(var0, var1);
+      Object var3 = var2.getSelection.invoke(var0);
+      Object var4 = var2.selectionWorld.invoke(var3);
+      GoldenErdtreeChunkyBridge.WorldAccess var5 = var2.worldAccess(var4);
+      Object var6 = var5.getWorld.invoke(var4);
+      Object var7 = var5.getServer.invoke(var6);
+      int var8 = ((Number)var2.coordinateX.invoke(var1)).intValue();
+      int var9 = ((Number)var2.coordinateZ.invoke(var1)).intValue();
+      return new GoldenErdtreeChunkyBridge.Target(var2, var5.execute, var6, var7, var8, var9);
+   }
+
+   private static void invokeManager(GoldenErdtreeChunkyBridge.Reflection var0, Object var1, int var2, int var3, CompletableFuture<Void> var4) {
+      NOTIFICATIONS.incrementAndGet();
+
+      try {
+         if (!(var0.onChunkyChunkAvailable.invoke(null, var1, var2, var3) instanceof CompletionStage var6)) {
+            throw new IllegalStateException("Golden Erdtree Chunky API did not return CompletionStage");
+         }
+
+         var6.whenComplete((var1x, var2x) -> {
+            if (var2x != null) {
+               FAILURES.incrementAndGet();
+               var4.completeExceptionally(unwrap((Throwable)(Object)var2x));
+            } else {
+               if (Boolean.TRUE.equals(var1x)) {
+                  MATCHES.incrementAndGet();
+               }
+
+               var4.complete(null);
             }
-            CompletionStage completionStage = (CompletionStage)object3;
-            completionStage.whenComplete((object, throwable) -> {
-                if (throwable != null) {
-                    FAILURES.incrementAndGet();
-                    completableFuture.completeExceptionally(GoldenErdtreeChunkyBridge.unwrap(throwable));
-                    return;
-                }
-                if (Boolean.TRUE.equals(object)) {
-                    MATCHES.incrementAndGet();
-                }
-                completableFuture.complete(null);
-            });
-        }
-        catch (Throwable throwable2) {
-            FAILURES.incrementAndGet();
-            completableFuture.completeExceptionally(GoldenErdtreeChunkyBridge.unwrap(throwable2));
-        }
-    }
+         });
+      } catch (Throwable var7) {
+         FAILURES.incrementAndGet();
+         var4.completeExceptionally(unwrap(var7));
+      }
+   }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    private static Reflection reflection(Object object, Object object2) throws ReflectiveOperationException {
-        Reflection reflection = GoldenErdtreeChunkyBridge.reflection;
-        if (reflection != null && reflection.taskClass.isInstance(object) && reflection.coordinateClass.isInstance(object2)) {
-            return reflection;
-        }
-        Class<GoldenErdtreeChunkyBridge> clazz = GoldenErdtreeChunkyBridge.class;
-        synchronized (GoldenErdtreeChunkyBridge.class) {
-            reflection = GoldenErdtreeChunkyBridge.reflection;
-            if (reflection == null || !reflection.taskClass.isInstance(object) || !reflection.coordinateClass.isInstance(object2)) {
-                GoldenErdtreeChunkyBridge.reflection = reflection = new Reflection(object.getClass(), object2.getClass());
-                if (!enabledLogged) {
-                    enabledLogged = true;
-                    System.out.println("[PlainCraft Chunky AutoGen] Golden Erdtree Chunky bridge active: tree slices now participate in each Chunky chunk future.");
-                }
+   private static GoldenErdtreeChunkyBridge.Reflection reflection(Object var0, Object var1) throws ReflectiveOperationException {
+      GoldenErdtreeChunkyBridge.Reflection var2 = reflection;
+      if (var2 != null && var2.taskClass.isInstance(var0) && var2.coordinateClass.isInstance(var1)) {
+         return var2;
+      } else {
+         synchronized (GoldenErdtreeChunkyBridge.class) {
+            var2 = reflection;
+            if (var2 == null || !var2.taskClass.isInstance(var0) || !var2.coordinateClass.isInstance(var1)) {
+               var2 = new GoldenErdtreeChunkyBridge.Reflection(var0.getClass(), var1.getClass());
+               reflection = var2;
+               if (!enabledLogged) {
+                  enabledLogged = true;
+                  System.out
+                     .println("[PlainCraft Chunky AutoGen] Golden Erdtree Chunky bridge active: tree slices now participate in each Chunky chunk future.");
+               }
             }
-            // ** MonitorExit[var3_3] (shouldn't be in output)
-            return reflection;
-        }
-    }
 
-    private static Throwable unwrap(Throwable throwable) {
-        Throwable throwable2 = throwable;
-        while ((throwable2 instanceof InvocationTargetException || throwable2 instanceof CompletionException) && throwable2.getCause() != null) {
-            throwable2 = throwable2.getCause();
-        }
-        return throwable2;
-    }
+            return var2;
+         }
+      }
+   }
 
-    private static Method method(Class<?> clazz, String string, int n) throws NoSuchMethodException {
-        for (Class<?> clazz2 = clazz; clazz2 != null; clazz2 = clazz2.getSuperclass()) {
-            for (Method method : clazz2.getDeclaredMethods()) {
-                if (!method.getName().equals(string) || method.getParameterCount() != n) continue;
-                method.setAccessible(true);
-                return method;
+   private static Throwable unwrap(Throwable var0) {
+      Throwable var1 = var0;
+
+      while ((var1 instanceof InvocationTargetException || var1 instanceof CompletionException) && var1.getCause() != null) {
+         var1 = var1.getCause();
+      }
+
+      return var1;
+   }
+
+   private static Method method(Class<?> var0, String var1, int var2) throws NoSuchMethodException {
+      for (Class var3 = var0; var3 != null; var3 = var3.getSuperclass()) {
+         for (Method var7 : var3.getDeclaredMethods()) {
+            if (var7.getName().equals(var1) && var7.getParameterCount() == var2) {
+               var7.setAccessible(true);
+               return var7;
             }
-        }
-        throw new NoSuchMethodException(clazz.getName() + "." + string);
-    }
+         }
+      }
 
-    private static Method serverGetter(Class<?> clazz) throws NoSuchMethodException {
-        for (Class<?> clazz2 = clazz; clazz2 != null; clazz2 = clazz2.getSuperclass()) {
-            for (Method method : clazz2.getDeclaredMethods()) {
-                if (method.getParameterCount() != 0 || !method.getReturnType().getName().equals("net.minecraft.server.MinecraftServer")) continue;
-                method.setAccessible(true);
-                return method;
+      throw new NoSuchMethodException(var0.getName() + "." + var1);
+   }
+
+   private static Method serverGetter(Class<?> var0) throws NoSuchMethodException {
+      for (Class var1 = var0; var1 != null; var1 = var1.getSuperclass()) {
+         for (Method var5 : var1.getDeclaredMethods()) {
+            if (var5.getParameterCount() == 0 && var5.getReturnType().getName().equals("net.minecraft.server.MinecraftServer")) {
+               var5.setAccessible(true);
+               return var5;
             }
-        }
-        throw new NoSuchMethodException(clazz.getName() + " server getter");
-    }
+         }
+      }
 
-    private static Method chunkyApi(Class<?> clazz) throws NoSuchMethodException {
-        for (Method method : clazz.getDeclaredMethods()) {
-            if (!method.getName().equals("onChunkyChunkAvailable") || method.getParameterCount() != 3 || !Modifier.isStatic(method.getModifiers())) continue;
-            method.setAccessible(true);
-            return method;
-        }
-        throw new NoSuchMethodException(clazz.getName() + ".onChunkyChunkAvailable");
-    }
+      throw new NoSuchMethodException(var0.getName() + " server getter");
+   }
 
-    private static Method targetApi(Class<?> clazz) throws NoSuchMethodException {
-        for (Method method : clazz.getDeclaredMethods()) {
-            if (!method.getName().equals("isChunkyTreeChunk") || method.getParameterCount() != 3 || !Modifier.isStatic(method.getModifiers())) continue;
-            method.setAccessible(true);
-            return method;
-        }
-        throw new NoSuchMethodException(clazz.getName() + ".isChunkyTreeChunk");
-    }
+   private static Method chunkyApi(Class<?> var0) throws NoSuchMethodException {
+      for (Method var4 : var0.getDeclaredMethods()) {
+         if (var4.getName().equals("onChunkyChunkAvailable") && var4.getParameterCount() == 3 && Modifier.isStatic(var4.getModifiers())) {
+            var4.setAccessible(true);
+            return var4;
+         }
+      }
 
-    private record Target(Reflection access, Method execute, Object serverLevel, Object server, int chunkX, int chunkZ) {
-    }
+      throw new NoSuchMethodException(var0.getName() + ".onChunkyChunkAvailable");
+   }
 
-    private static final class Reflection {
-        private final Class<?> taskClass;
-        private final Class<?> coordinateClass;
-        private final Method getSelection;
-        private final Method selectionWorld;
-        private final Method coordinateX;
-        private final Method coordinateZ;
-        private final Method onChunkyChunkAvailable;
-        private final Method isChunkyTreeChunk;
-        private volatile WorldAccess worldAccess;
+   private static Method targetApi(Class<?> var0) throws NoSuchMethodException {
+      for (Method var4 : var0.getDeclaredMethods()) {
+         if (var4.getName().equals("isChunkyTreeChunk") && var4.getParameterCount() == 3 && Modifier.isStatic(var4.getModifiers())) {
+            var4.setAccessible(true);
+            return var4;
+         }
+      }
 
-        private Reflection(Class<?> clazz, Class<?> clazz2) throws ReflectiveOperationException {
-            this.taskClass = clazz;
-            this.coordinateClass = clazz2;
-            this.getSelection = GoldenErdtreeChunkyBridge.method(clazz, "getSelection", 0);
-            Class<?> clazz3 = this.getSelection.getReturnType();
-            this.selectionWorld = GoldenErdtreeChunkyBridge.method(clazz3, "world", 0);
-            this.coordinateX = GoldenErdtreeChunkyBridge.method(clazz2, "x", 0);
-            this.coordinateZ = GoldenErdtreeChunkyBridge.method(clazz2, "z", 0);
-            Class<?> clazz4 = Class.forName("local.plaincraft.erdtreesapling.ErdtreeGenerationManager", false, clazz.getClassLoader());
-            this.onChunkyChunkAvailable = GoldenErdtreeChunkyBridge.chunkyApi(clazz4);
-            this.isChunkyTreeChunk = GoldenErdtreeChunkyBridge.targetApi(clazz4);
-        }
+      throw new NoSuchMethodException(var0.getName() + ".isChunkyTreeChunk");
+   }
 
-        /*
-         * WARNING - Removed try catching itself - possible behaviour change.
-         */
-        private WorldAccess worldAccess(Object object) throws ReflectiveOperationException {
-            WorldAccess worldAccess = this.worldAccess;
-            if (worldAccess != null && worldAccess.platformWorldClass.isInstance(object)) {
-                return worldAccess;
+   private static final class Reflection {
+      private final Class<?> taskClass;
+      private final Class<?> coordinateClass;
+      private final Method getSelection;
+      private final Method selectionWorld;
+      private final Method coordinateX;
+      private final Method coordinateZ;
+      private final Method onChunkyChunkAvailable;
+      private final Method isChunkyTreeChunk;
+      private volatile GoldenErdtreeChunkyBridge.WorldAccess worldAccess;
+
+      private Reflection(Class<?> var1, Class<?> var2) throws ReflectiveOperationException {
+         this.taskClass = var1;
+         this.coordinateClass = var2;
+         this.getSelection = GoldenErdtreeChunkyBridge.method(var1, "getSelection", 0);
+         Class var3 = this.getSelection.getReturnType();
+         this.selectionWorld = GoldenErdtreeChunkyBridge.method(var3, "world", 0);
+         this.coordinateX = GoldenErdtreeChunkyBridge.method(var2, "x", 0);
+         this.coordinateZ = GoldenErdtreeChunkyBridge.method(var2, "z", 0);
+         Class var4 = Class.forName("local.plaincraft.erdtreesapling.ErdtreeGenerationManager", false, var1.getClassLoader());
+         this.onChunkyChunkAvailable = GoldenErdtreeChunkyBridge.chunkyApi(var4);
+         this.isChunkyTreeChunk = GoldenErdtreeChunkyBridge.targetApi(var4);
+      }
+
+      private GoldenErdtreeChunkyBridge.WorldAccess worldAccess(Object var1) throws ReflectiveOperationException {
+         GoldenErdtreeChunkyBridge.WorldAccess var2 = this.worldAccess;
+         if (var2 != null && var2.platformWorldClass.isInstance(var1)) {
+            return var2;
+         } else {
+            synchronized (this) {
+               var2 = this.worldAccess;
+               if (var2 == null || !var2.platformWorldClass.isInstance(var1)) {
+                  Class var4 = var1.getClass();
+                  Method var5 = GoldenErdtreeChunkyBridge.method(var4, "getWorld", 0);
+                  Class var6 = var5.getReturnType();
+                  Method var7 = GoldenErdtreeChunkyBridge.serverGetter(var6);
+                  Class var8 = var7.getReturnType();
+                  Method var9 = var8.getMethod("execute", Runnable.class);
+                  var9.setAccessible(true);
+                  var2 = new GoldenErdtreeChunkyBridge.WorldAccess(var4, var5, var7, var9);
+                  this.worldAccess = var2;
+               }
+
+               return var2;
             }
-            Reflection reflection = this;
-            synchronized (reflection) {
-                worldAccess = this.worldAccess;
-                if (worldAccess == null || !worldAccess.platformWorldClass.isInstance(object)) {
-                    Class<?> clazz = object.getClass();
-                    Method method = GoldenErdtreeChunkyBridge.method(clazz, "getWorld", 0);
-                    Class<?> clazz2 = method.getReturnType();
-                    Method method2 = GoldenErdtreeChunkyBridge.serverGetter(clazz2);
-                    Class<?> clazz3 = method2.getReturnType();
-                    Method method3 = clazz3.getMethod("execute", Runnable.class);
-                    method3.setAccessible(true);
-                    this.worldAccess = worldAccess = new WorldAccess(clazz, method, method2, method3);
-                }
-                return worldAccess;
-            }
-        }
-    }
+         }
+      }
+   }
 
-    private record WorldAccess(Class<?> platformWorldClass, Method getWorld, Method getServer, Method execute) {
-    }
+   private static record Target(GoldenErdtreeChunkyBridge.Reflection access, Method execute, Object serverLevel, Object server, int chunkX, int chunkZ) {
+   }
+
+   private static record WorldAccess(Class<?> platformWorldClass, Method getWorld, Method getServer, Method execute) {
+   }
 }
-

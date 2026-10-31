@@ -1,17 +1,3 @@
-/*
- * Decompiled with CFR 0.152.
- * 
- * Could not load the following classes:
- *  net.minecraft.server.level.GenerationChunkHolder
- *  net.minecraft.util.StaticCache2D
- *  net.minecraft.world.level.chunk.ChunkAccess
- *  net.minecraft.world.level.chunk.status.ChunkStep
- *  net.minecraft.world.level.chunk.status.WorldGenContext
- *  org.spongepowered.asm.mixin.Mixin
- *  org.spongepowered.asm.mixin.injection.At
- *  org.spongepowered.asm.mixin.injection.Inject
- *  org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable
- */
 package local.plaincraftchunkyautogen.mixin;
 
 import java.util.concurrent.CompletableFuture;
@@ -26,16 +12,25 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-@Mixin(value={ChunkStep.class})
+@Mixin({ChunkStep.class})
 public abstract class ChunkStatusStageTelemetryMixin {
-    @Inject(method={"method_60560"}, at={@At(value="HEAD")})
-    private void plaincraft$beginChunkStatusTelemetry(WorldGenContext worldGenContext, StaticCache2D<GenerationChunkHolder> staticCache2D, ChunkAccess chunkAccess, CallbackInfoReturnable<CompletableFuture<ChunkAccess>> callbackInfoReturnable) {
-        ChunkStatusStageTelemetry.begin((ChunkStep)this, chunkAccess);
-    }
+   @Inject(
+      method = {"method_60560"},
+      at = {@At("HEAD")}
+   )
+   private void plaincraft$beginChunkStatusTelemetry(
+      WorldGenContext var1, StaticCache2D<GenerationChunkHolder> var2, ChunkAccess var3, CallbackInfoReturnable<CompletableFuture<ChunkAccess>> var4
+   ) {
+      ChunkStatusStageTelemetry.begin((ChunkStep)(Object)this, var3);
+   }
 
-    @Inject(method={"method_60560"}, at={@At(value="RETURN")})
-    private void plaincraft$finishChunkStatusTelemetry(WorldGenContext worldGenContext, StaticCache2D<GenerationChunkHolder> staticCache2D, ChunkAccess chunkAccess, CallbackInfoReturnable<CompletableFuture<ChunkAccess>> callbackInfoReturnable) {
-        ChunkStatusStageTelemetry.finish((CompletableFuture)callbackInfoReturnable.getReturnValue());
-    }
+   @Inject(
+      method = {"method_60560"},
+      at = {@At("RETURN")}
+   )
+   private void plaincraft$finishChunkStatusTelemetry(
+      WorldGenContext var1, StaticCache2D<GenerationChunkHolder> var2, ChunkAccess var3, CallbackInfoReturnable<CompletableFuture<ChunkAccess>> var4
+   ) {
+      ChunkStatusStageTelemetry.finish((CompletableFuture<?>)var4.getReturnValue());
+   }
 }
-

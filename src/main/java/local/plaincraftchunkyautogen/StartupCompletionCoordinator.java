@@ -1,6 +1,3 @@
-/*
- * Decompiled with CFR 0.152.
- */
 package local.plaincraftchunkyautogen;
 
 import java.io.BufferedWriter;
@@ -8,281 +5,306 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.OpenOption;
 import java.nio.file.Path;
-import java.nio.file.attribute.FileAttribute;
 import java.time.Instant;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicReference;
-import local.plaincraftchunkyautogen.ChunkyRoadAwareCoordinator;
-import local.plaincraftchunkyautogen.DiagnosticLog;
-import local.plaincraftchunkyautogen.HugeTreeCachePrewarmer;
 
 public final class StartupCompletionCoordinator {
-    private static final AtomicReference<Pending> PENDING = new AtomicReference();
-    private static final AtomicReference<AutomaticSchedulerState> AUTOMATIC_SCHEDULER_STATE = new AtomicReference();
-    private static volatile Reflection reflection;
+   private static final AtomicReference<StartupCompletionCoordinator.Pending> PENDING = new AtomicReference<>();
+   private static final AtomicReference<StartupCompletionCoordinator.AutomaticSchedulerState> AUTOMATIC_SCHEDULER_STATE = new AtomicReference<>();
+   private static volatile StartupCompletionCoordinator.Reflection reflection;
 
-    private StartupCompletionCoordinator() {
-    }
+   private StartupCompletionCoordinator() {
+   }
 
-    public static void defer(Object object, Object object2, String string) {
-        if (ChunkyRoadAwareCoordinator.hasPendingStartupQueue(object2, string)) {
-            Pending pending = new Pending(object, object2, string);
+   public static void defer(Object var0, Object var1, String var2) {
+      if (ChunkyRoadAwareCoordinator.hasPendingStartupQueue(var1, var2)) {
+         StartupCompletionCoordinator.Pending var10 = new StartupCompletionCoordinator.Pending(var0, var1, var2);
+
+         try {
+            StartupCompletionCoordinator.Reflection var13 = reflection();
+            var13.markCompleted.invoke(var0, var1, var2);
+            if (!var13.isStartupCompleted(var1)) {
+               writeFallbackMarker(var13, var10);
+            }
+
+            PENDING.set(var10);
+            AUTOMATIC_SCHEDULER_STATE.set(new StartupCompletionCoordinator.AutomaticSchedulerState(var1, true));
+            disarm(var13, var0);
+            DiagnosticLog.infof(
+               "[PlainCraft Chunky AutoGen] Startup completion released after RoadWeaver planning; the RoadWeaver-ready Chunky region queue continues in background: %s.%n",
+               var2
+            );
+         } catch (Throwable var7) {
+            Throwable var12 = var7;
+
             try {
-                Reflection reflection = StartupCompletionCoordinator.reflection();
-                reflection.markCompleted.invoke(object, object2, string);
-                if (!reflection.isStartupCompleted(object2)) {
-                    StartupCompletionCoordinator.writeFallbackMarker(reflection, pending);
-                }
-                PENDING.set(pending);
-                AUTOMATIC_SCHEDULER_STATE.set(new AutomaticSchedulerState(object2, true));
-                StartupCompletionCoordinator.disarm(reflection, object);
-                DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Startup completion released after RoadWeaver planning; the RoadWeaver-ready Chunky region queue continues in background: %s.%n", string);
+               StartupCompletionCoordinator.Reflection var14 = reflection();
+               writeFallbackMarker(var14, var10);
+               PENDING.set(var10);
+               AUTOMATIC_SCHEDULER_STATE.set(new StartupCompletionCoordinator.AutomaticSchedulerState(var1, true));
+               disarm(var14, var0);
+               System.err
+                  .println(
+                     "[PlainCraft Chunky AutoGen] Startup completion released with fallback marker; the RoadWeaver queue continues in background: " + var12
+                  );
+            } catch (Throwable var6) {
+               var6.addSuppressed(var7);
+               System.err.println("[PlainCraft Chunky AutoGen] Could not release startup completion while the RoadWeaver queue is pending: " + var6);
             }
-            catch (Throwable throwable) {
-                try {
-                    Reflection reflection = StartupCompletionCoordinator.reflection();
-                    StartupCompletionCoordinator.writeFallbackMarker(reflection, pending);
-                    PENDING.set(pending);
-                    AUTOMATIC_SCHEDULER_STATE.set(new AutomaticSchedulerState(object2, true));
-                    StartupCompletionCoordinator.disarm(reflection, object);
-                    System.err.println("[PlainCraft Chunky AutoGen] Startup completion released with fallback marker; the RoadWeaver queue continues in background: " + String.valueOf(throwable));
-                }
-                catch (Throwable throwable2) {
-                    throwable2.addSuppressed(throwable);
-                    System.err.println("[PlainCraft Chunky AutoGen] Could not release startup completion while the RoadWeaver queue is pending: " + String.valueOf(throwable2));
-                }
+         }
+      } else {
+         StartupCompletionCoordinator.Pending var3 = new StartupCompletionCoordinator.Pending(var0, var1, var2);
+         PENDING.set(var3);
+
+         try {
+            StartupCompletionCoordinator.Reflection var11 = reflection();
+            var11.markCompleted.invoke(var0, var1, var2);
+            if (!var11.isStartupCompleted(var1)) {
+               writeFallbackMarker(var11, var3);
             }
-            return;
-        }
-        Pending pending = new Pending(object, object2, string);
-        PENDING.set(pending);
-        try {
-            Reflection reflection = StartupCompletionCoordinator.reflection();
-            reflection.markCompleted.invoke(object, object2, string);
-            if (!reflection.isStartupCompleted(object2)) {
-                StartupCompletionCoordinator.writeFallbackMarker(reflection, pending);
-            }
+
             AUTOMATIC_SCHEDULER_STATE.set(null);
-            StartupCompletionCoordinator.disarm(reflection, object);
-            DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Startup Chunky permanently consumed after successful scheduling: %s. Cancellation or shutdown will not trigger another automatic run.%n", string);
-        }
-        catch (Throwable throwable) {
+            disarm(var11, var0);
+            DiagnosticLog.infof(
+               "[PlainCraft Chunky AutoGen] Startup Chunky permanently consumed after successful scheduling: %s. Cancellation or shutdown will not trigger another automatic run.%n",
+               var2
+            );
+         } catch (Throwable var9) {
+            Throwable var4 = var9;
+
             try {
-                Reflection reflection = StartupCompletionCoordinator.reflection();
-                StartupCompletionCoordinator.writeFallbackMarker(reflection, pending);
-                AUTOMATIC_SCHEDULER_STATE.set(null);
-                StartupCompletionCoordinator.disarm(reflection, object);
-                System.err.println("[PlainCraft Chunky AutoGen] Original startup marker path failed; the fallback permanent marker was written: " + String.valueOf(throwable));
+               StartupCompletionCoordinator.Reflection var5 = reflection();
+               writeFallbackMarker(var5, var3);
+               AUTOMATIC_SCHEDULER_STATE.set(null);
+               disarm(var5, var0);
+               System.err.println("[PlainCraft Chunky AutoGen] Original startup marker path failed; the fallback permanent marker was written: " + var4);
+            } catch (Throwable var8) {
+               var8.addSuppressed(var9);
+               System.err
+                  .println(
+                     "[PlainCraft Chunky AutoGen] Could not persist the permanent startup marker; the current task remains active, but this save may retry after restart: "
+                        + var8
+                  );
             }
-            catch (Throwable throwable3) {
-                throwable3.addSuppressed(throwable);
-                System.err.println("[PlainCraft Chunky AutoGen] Could not persist the permanent startup marker; the current task remains active, but this save may retry after restart: " + String.valueOf(throwable3));
-            }
-        }
-    }
+         }
+      }
+   }
 
-    public static void onTaskFinished(Object object, int n) {
-        Pending pending = PENDING.get();
-        if (pending == null) {
-            return;
-        }
-        PENDING.compareAndSet(pending, null);
-        DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Startup Chunky ended; permanent marker retained. stopped=%s, callbacks=%d.%n", StartupCompletionCoordinator.stoppedForLog(object), n);
-    }
+   public static void onTaskFinished(Object var0, int var1) {
+      StartupCompletionCoordinator.Pending var2 = PENDING.get();
+      if (var2 != null) {
+         PENDING.compareAndSet(var2, null);
+         DiagnosticLog.infof(
+            "[PlainCraft Chunky AutoGen] Startup Chunky ended; permanent marker retained. stopped=%s, callbacks=%d.%n", stoppedForLog(var0), var1
+         );
+      }
+   }
 
-    public static boolean disableAutomaticSchedulerIfConsumed(Object object, Object object2) {
-        HugeTreeCachePrewarmer.prewarmCurrentConfigAsync();
-        AutomaticSchedulerState automaticSchedulerState = AUTOMATIC_SCHEDULER_STATE.get();
-        if (automaticSchedulerState != null && automaticSchedulerState.server == object2) {
-            return automaticSchedulerState.disabled;
-        }
-        try {
-            Reflection reflection = StartupCompletionCoordinator.reflection();
-            boolean bl = ChunkyRoadAwareCoordinator.hasPendingQueue(object2);
-            boolean bl2 = bl || StartupCompletionCoordinator.automaticSchedulerDisabledForTest(reflection.isStartupCompleted(object2));
-            AUTOMATIC_SCHEDULER_STATE.set(new AutomaticSchedulerState(object2, bl2));
-            if (bl2) {
-                StartupCompletionCoordinator.disarm(reflection, object);
-                if (bl) {
-                    DiagnosticLog.infof("[PlainCraft Chunky AutoGen] A persisted RoadWeaver-ready Chunky queue owns startup scheduling for this save; duplicate automatic scheduling is disabled.%n", new Object[0]);
-                } else {
-                    DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Startup Chunky already consumed for this save; automatic scheduler disabled. Manual Chunky commands and normal exploration remain available.%n", new Object[0]);
-                }
+   public static boolean disableAutomaticSchedulerIfConsumed(Object var0, Object var1) {
+      HugeTreeCachePrewarmer.prewarmCurrentConfigAsync();
+      StartupCompletionCoordinator.AutomaticSchedulerState var2 = AUTOMATIC_SCHEDULER_STATE.get();
+      if (var2 != null && var2.server == var1) {
+         return var2.disabled;
+      } else {
+         try {
+            StartupCompletionCoordinator.Reflection var3 = reflection();
+            boolean var4 = ChunkyRoadAwareCoordinator.hasPendingQueue(var1);
+            boolean var5 = var4 || automaticSchedulerDisabledForTest(var3.isStartupCompleted(var1));
+            AUTOMATIC_SCHEDULER_STATE.set(new StartupCompletionCoordinator.AutomaticSchedulerState(var1, var5));
+            if (var5) {
+               disarm(var3, var0);
+               if (var4) {
+                  DiagnosticLog.infof(
+                     "[PlainCraft Chunky AutoGen] A persisted RoadWeaver-ready Chunky queue owns startup scheduling for this save; duplicate automatic scheduling is disabled.%n"
+                  );
+               } else {
+                  DiagnosticLog.infof(
+                     "[PlainCraft Chunky AutoGen] Startup Chunky already consumed for this save; automatic scheduler disabled. Manual Chunky commands and normal exploration remain available.%n"
+                  );
+               }
             }
-            return bl2;
-        }
-        catch (Throwable throwable) {
-            AUTOMATIC_SCHEDULER_STATE.set(new AutomaticSchedulerState(object2, false));
-            System.err.println("[PlainCraft Chunky AutoGen] Could not check the startup marker; automatic scheduling remains enabled for this session: " + String.valueOf(throwable));
+
+            return var5;
+         } catch (Throwable var6) {
+            AUTOMATIC_SCHEDULER_STATE.set(new StartupCompletionCoordinator.AutomaticSchedulerState(var1, false));
+            System.err
+               .println("[PlainCraft Chunky AutoGen] Could not check the startup marker; automatic scheduling remains enabled for this session: " + var6);
             return false;
-        }
-    }
+         }
+      }
+   }
 
-    public static void rearmStartupAfterBlockedTask(Object object, int n) {
-        try {
-            Reflection reflection = StartupCompletionCoordinator.reflection();
-            long l = reflection.ticksSinceStart.getLong(object);
-            long l2 = Math.max(20L, (long)Math.max(1, n) * 20L);
-            reflection.startupTaskPending.setBoolean(object, true);
-            reflection.lastTask.set(object, null);
-            reflection.nextRunTick.setLong(object, l + l2);
-            AUTOMATIC_SCHEDULER_STATE.set(null);
-            System.out.println("[PlainCraft Chunky AutoGen] Startup Chunky deferred because another active Chunky task owns the generator; retrying in " + Math.max(1, n) + "s.");
-        }
-        catch (Throwable throwable) {
-            System.err.println("[PlainCraft Chunky AutoGen] Could not rearm deferred startup Chunky; it will remain pending until the next server start: " + String.valueOf(throwable));
-        }
-    }
+   public static void rearmStartupAfterBlockedTask(Object var0, int var1) {
+      try {
+         StartupCompletionCoordinator.Reflection var2 = reflection();
+         long var3 = var2.ticksSinceStart.getLong(var0);
+         long var5 = Math.max(20L, (long)Math.max(1, var1) * 20L);
+         var2.startupTaskPending.setBoolean(var0, true);
+         var2.lastTask.set(var0, null);
+         var2.nextRunTick.setLong(var0, var3 + var5);
+         AUTOMATIC_SCHEDULER_STATE.set(null);
+         System.out
+            .println(
+               "[PlainCraft Chunky AutoGen] Startup Chunky deferred because another active Chunky task owns the generator; retrying in "
+                  + Math.max(1, var1)
+                  + "s."
+            );
+      } catch (Throwable var7) {
+         System.err.println("[PlainCraft Chunky AutoGen] Could not rearm deferred startup Chunky; it will remain pending until the next server start: " + var7);
+      }
+   }
 
-    public static void completeCoordinatedStartup(Object object, String string) {
-        if (object == null) {
-            return;
-        }
-        Pending pending = new Pending(null, object, string == null ? "minecraft:overworld" : string);
-        try {
-            Reflection reflection = StartupCompletionCoordinator.reflection();
-            reflection.markCompleted.invoke(reflection.activeInstance(), object, pending.worldId);
-            if (!reflection.isStartupCompleted(object)) {
-                StartupCompletionCoordinator.writeFallbackMarker(reflection, pending);
+   public static void completeCoordinatedStartup(Object var0, String var1) {
+      if (var0 != null) {
+         StartupCompletionCoordinator.Pending var2 = new StartupCompletionCoordinator.Pending(null, var0, var1 == null ? "minecraft:overworld" : var1);
+
+         try {
+            StartupCompletionCoordinator.Reflection var7 = reflection();
+            var7.markCompleted.invoke(var7.activeInstance(), var0, var2.worldId);
+            if (!var7.isStartupCompleted(var0)) {
+               writeFallbackMarker(var7, var2);
             }
-            AUTOMATIC_SCHEDULER_STATE.set(new AutomaticSchedulerState(object, true));
-            DiagnosticLog.infof("[PlainCraft Chunky AutoGen] RoadWeaver-ready startup queue completed and the save marker was persisted: %s.%n", pending.worldId);
-        }
-        catch (Throwable throwable) {
+
+            AUTOMATIC_SCHEDULER_STATE.set(new StartupCompletionCoordinator.AutomaticSchedulerState(var0, true));
+            DiagnosticLog.infof("[PlainCraft Chunky AutoGen] RoadWeaver-ready startup queue completed and the save marker was persisted: %s.%n", var2.worldId);
+         } catch (Throwable var6) {
+            Throwable var3 = var6;
+
             try {
-                Reflection reflection = StartupCompletionCoordinator.reflection();
-                StartupCompletionCoordinator.writeFallbackMarker(reflection, pending);
-                AUTOMATIC_SCHEDULER_STATE.set(new AutomaticSchedulerState(object, true));
-                System.err.println("[PlainCraft Chunky AutoGen] Startup completion used the fallback save marker: " + String.valueOf(throwable));
+               StartupCompletionCoordinator.Reflection var4 = reflection();
+               writeFallbackMarker(var4, var2);
+               AUTOMATIC_SCHEDULER_STATE.set(new StartupCompletionCoordinator.AutomaticSchedulerState(var0, true));
+               System.err.println("[PlainCraft Chunky AutoGen] Startup completion used the fallback save marker: " + var3);
+            } catch (Throwable var5) {
+               var5.addSuppressed(var6);
+               System.err.println("[PlainCraft Chunky AutoGen] Could not persist coordinated startup completion: " + var5);
             }
-            catch (Throwable throwable2) {
-                throwable2.addSuppressed(throwable);
-                System.err.println("[PlainCraft Chunky AutoGen] Could not persist coordinated startup completion: " + String.valueOf(throwable2));
+         }
+      }
+   }
+
+   static boolean successfulForTest(boolean var0, int var1) {
+      return !var0 && var1 == 0;
+   }
+
+   static boolean shouldRetryForTest(boolean var0, int var1) {
+      return false;
+   }
+
+   static boolean automaticSchedulerDisabledForTest(boolean var0) {
+      return var0;
+   }
+
+   private static void disarm(StartupCompletionCoordinator.Reflection var0, Object var1) throws IllegalAccessException {
+      var0.startupTaskPending.setBoolean(var1, false);
+      var0.lastTask.set(var1, null);
+   }
+
+   private static boolean stoppedForLog(Object var0) {
+      try {
+         return reflection().stopped.getBoolean(var0);
+      } catch (Throwable var2) {
+         return false;
+      }
+   }
+
+   private static void writeFallbackMarker(StartupCompletionCoordinator.Reflection var0, StartupCompletionCoordinator.Pending var1) throws Exception {
+      Path var2 = (Path)var0.startupStatePath.invoke(null, var1.server);
+      if (var2 == null) {
+         throw new IllegalStateException("Startup state path is unavailable");
+      } else {
+         Properties var3 = new Properties();
+         var3.setProperty("startupDone", "true");
+         var3.setProperty("scheduledAt", Instant.now().toString());
+         var3.setProperty("worldId", var1.worldId);
+         Files.createDirectories(var2.getParent());
+
+         try (BufferedWriter var4 = Files.newBufferedWriter(var2, StandardCharsets.UTF_8)) {
+            var4.write("# PlainCraft Chunky AutoGen startup marker\n");
+            var4.write("# Delete this file if you want this save to run the startup Chunky task again.\n");
+            var3.store(var4, null);
+         }
+      }
+   }
+
+   private static StartupCompletionCoordinator.Reflection reflection() throws ReflectiveOperationException {
+      StartupCompletionCoordinator.Reflection var0 = reflection;
+      if (var0 != null) {
+         return var0;
+      } else {
+         synchronized (StartupCompletionCoordinator.class) {
+            var0 = reflection;
+            if (var0 == null) {
+               var0 = new StartupCompletionCoordinator.Reflection();
+               reflection = var0;
             }
-        }
-    }
 
-    static boolean successfulForTest(boolean bl, int n) {
-        return !bl && n == 0;
-    }
+            return var0;
+         }
+      }
+   }
 
-    static boolean shouldRetryForTest(boolean bl, int n) {
-        return false;
-    }
+   private static record AutomaticSchedulerState(Object server, boolean disabled) {
+   }
 
-    static boolean automaticSchedulerDisabledForTest(boolean bl) {
-        return bl;
-    }
+   private static record Pending(Object instance, Object server, String worldId) {
+   }
 
-    private static void disarm(Reflection reflection, Object object) throws IllegalAccessException {
-        reflection.startupTaskPending.setBoolean(object, false);
-        reflection.lastTask.set(object, null);
-    }
+   private static final class Reflection {
+      private final Field stopped;
+      private final Field startupTaskPending;
+      private final Field lastTask;
+      private final Field ticksSinceStart;
+      private final Field nextRunTick;
+      private final Method markCompleted;
+      private final Method isCompleted;
+      private final Method startupStatePath;
+      private final Field activeInstance;
 
-    private static boolean stoppedForLog(Object object) {
-        try {
-            return StartupCompletionCoordinator.reflection().stopped.getBoolean(object);
-        }
-        catch (Throwable throwable) {
-            return false;
-        }
-    }
+      private Reflection() throws ReflectiveOperationException {
+         Class var1 = Class.forName("org.popcraft.chunky.GenerationTask");
+         Class var2 = Class.forName("local.plaincraftchunkyautogen.PlainCraftChunkyAutoGen");
+         this.stopped = field(var1, "stopped");
+         this.startupTaskPending = field(var2, "startupTaskPending");
+         this.lastTask = field(var2, "lastTask");
+         this.ticksSinceStart = field(var2, "ticksSinceStart");
+         this.nextRunTick = field(var2, "nextRunTick");
+         this.markCompleted = method(var2, "markStartupCompletedForSave", 2);
+         this.isCompleted = method(var2, "isStartupCompletedForSave", 1);
+         this.startupStatePath = method(var2, "startupStatePath", 1);
+         this.activeInstance = field(var2, "activeInstance");
+      }
 
-    private static void writeFallbackMarker(Reflection reflection, Pending pending) throws Exception {
-        Path path = (Path)reflection.startupStatePath.invoke(null, pending.server);
-        if (path == null) {
-            throw new IllegalStateException("Startup state path is unavailable");
-        }
-        Properties properties = new Properties();
-        properties.setProperty("startupDone", "true");
-        properties.setProperty("scheduledAt", Instant.now().toString());
-        properties.setProperty("worldId", pending.worldId);
-        Files.createDirectories(path.getParent(), new FileAttribute[0]);
-        try (BufferedWriter bufferedWriter = Files.newBufferedWriter(path, StandardCharsets.UTF_8, new OpenOption[0]);){
-            bufferedWriter.write("# PlainCraft Chunky AutoGen startup marker\n");
-            bufferedWriter.write("# Delete this file if you want this save to run the startup Chunky task again.\n");
-            properties.store(bufferedWriter, null);
-        }
-    }
+      private boolean isStartupCompleted(Object var1) throws ReflectiveOperationException {
+         return (Boolean)this.isCompleted.invoke(null, var1);
+      }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    private static Reflection reflection() throws ReflectiveOperationException {
-        Reflection reflection = StartupCompletionCoordinator.reflection;
-        if (reflection != null) {
-            return reflection;
-        }
-        Class<StartupCompletionCoordinator> clazz = StartupCompletionCoordinator.class;
-        synchronized (StartupCompletionCoordinator.class) {
-            reflection = StartupCompletionCoordinator.reflection;
-            if (reflection == null) {
-                StartupCompletionCoordinator.reflection = reflection = new Reflection();
+      private Object activeInstance() throws IllegalAccessException {
+         Object var1 = this.activeInstance.get(null);
+         if (var1 == null) {
+            throw new IllegalStateException("AutoGen active instance is unavailable");
+         } else {
+            return var1;
+         }
+      }
+
+      private static Field field(Class<?> var0, String var1) throws NoSuchFieldException {
+         Field var2 = var0.getDeclaredField(var1);
+         var2.setAccessible(true);
+         return var2;
+      }
+
+      private static Method method(Class<?> var0, String var1, int var2) throws NoSuchMethodException {
+         for (Method var6 : var0.getDeclaredMethods()) {
+            if (var6.getName().equals(var1) && var6.getParameterCount() == var2) {
+               var6.setAccessible(true);
+               return var6;
             }
-            // ** MonitorExit[var1_1] (shouldn't be in output)
-            return reflection;
-        }
-    }
+         }
 
-    private record Pending(Object instance, Object server, String worldId) {
-    }
-
-    private static final class Reflection {
-        private final Field stopped;
-        private final Field startupTaskPending;
-        private final Field lastTask;
-        private final Field ticksSinceStart;
-        private final Field nextRunTick;
-        private final Method markCompleted;
-        private final Method isCompleted;
-        private final Method startupStatePath;
-        private final Field activeInstance;
-
-        private Reflection() throws ReflectiveOperationException {
-            Class<?> clazz = Class.forName("org.popcraft.chunky.GenerationTask");
-            Class<?> clazz2 = Class.forName("local.plaincraftchunkyautogen.PlainCraftChunkyAutoGen");
-            this.stopped = Reflection.field(clazz, "stopped");
-            this.startupTaskPending = Reflection.field(clazz2, "startupTaskPending");
-            this.lastTask = Reflection.field(clazz2, "lastTask");
-            this.ticksSinceStart = Reflection.field(clazz2, "ticksSinceStart");
-            this.nextRunTick = Reflection.field(clazz2, "nextRunTick");
-            this.markCompleted = Reflection.method(clazz2, "markStartupCompletedForSave", 2);
-            this.isCompleted = Reflection.method(clazz2, "isStartupCompletedForSave", 1);
-            this.startupStatePath = Reflection.method(clazz2, "startupStatePath", 1);
-            this.activeInstance = Reflection.field(clazz2, "activeInstance");
-        }
-
-        private boolean isStartupCompleted(Object object) throws ReflectiveOperationException {
-            return (Boolean)this.isCompleted.invoke(null, object);
-        }
-
-        private Object activeInstance() throws IllegalAccessException {
-            Object object = this.activeInstance.get(null);
-            if (object == null) {
-                throw new IllegalStateException("AutoGen active instance is unavailable");
-            }
-            return object;
-        }
-
-        private static Field field(Class<?> clazz, String string) throws NoSuchFieldException {
-            Field field = clazz.getDeclaredField(string);
-            field.setAccessible(true);
-            return field;
-        }
-
-        private static Method method(Class<?> clazz, String string, int n) throws NoSuchMethodException {
-            for (Method method : clazz.getDeclaredMethods()) {
-                if (!method.getName().equals(string) || method.getParameterCount() != n) continue;
-                method.setAccessible(true);
-                return method;
-            }
-            throw new NoSuchMethodException(clazz.getName() + "." + string);
-        }
-    }
-
-    private record AutomaticSchedulerState(Object server, boolean disabled) {
-    }
+         throw new NoSuchMethodException(var0.getName() + "." + var1);
+      }
+   }
 }
-

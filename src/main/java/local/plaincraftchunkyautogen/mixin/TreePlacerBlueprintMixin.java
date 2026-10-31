@@ -1,18 +1,3 @@
-/*
- * Decompiled with CFR 0.152.
- * 
- * Could not load the following classes:
- *  net.minecraft.core.BlockPos
- *  net.minecraft.server.level.ServerLevel
- *  net.minecraft.world.level.ChunkPos
- *  net.minecraft.world.level.LevelAccessor
- *  org.spongepowered.asm.mixin.Mixin
- *  org.spongepowered.asm.mixin.Pseudo
- *  org.spongepowered.asm.mixin.injection.At
- *  org.spongepowered.asm.mixin.injection.Inject
- *  org.spongepowered.asm.mixin.injection.Redirect
- *  org.spongepowered.asm.mixin.injection.callback.CallbackInfo
- */
 package local.plaincraftchunkyautogen.mixin;
 
 import local.plaincraftchunkyautogen.TreePlacementIdempotency;
@@ -29,29 +14,62 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Pseudo
-@Mixin(targets={"tannyjung.tanshugetrees_handcode.systems.world_gen.TreePlacer"}, remap=false)
+@Mixin(
+   targets = {"tannyjung.tanshugetrees_handcode.systems.world_gen.TreePlacer"},
+   remap = false
+)
 public abstract class TreePlacerBlueprintMixin {
-    @Inject(method={"place(Lnet/minecraft/class_1936;Lnet/minecraft/class_3218;Lnet/minecraft/class_1923;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lnet/minecraft/class_2338;[IIIZ)V"}, at={@At(value="HEAD")}, cancellable=true, remap=false, require=0)
-    private static void plaincraft$beginBlueprintPlacement(LevelAccessor levelAccessor, ServerLevel serverLevel, ChunkPos chunkPos, String string, String string2, String string3, BlockPos blockPos, int[] nArray, int n, int n2, boolean bl, CallbackInfo callbackInfo) {
-        int n3;
-        int n4 = nArray.length > 0 ? nArray[0] : 1;
-        int n5 = n3 = nArray.length > 1 ? nArray[1] : 0;
-        if (!TreePlacementIdempotency.begin(serverLevel, string, string2, string3, blockPos.method_10263(), blockPos.method_10264(), blockPos.method_10260(), n4, n3, n, n2, bl, chunkPos.field_9181, chunkPos.field_9180)) {
-            callbackInfo.cancel();
-            return;
-        }
-        TreeShapeBlueprintCache.begin(chunkPos.field_9181, chunkPos.field_9180, blockPos.method_10263(), blockPos.method_10260(), n4, n3, n2, n);
-    }
+   @Inject(
+      method = {"place(Lnet/minecraft/class_1936;Lnet/minecraft/class_3218;Lnet/minecraft/class_1923;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lnet/minecraft/class_2338;[IIIZ)V"},
+      at = {@At("HEAD")},
+      cancellable = true,
+      remap = false,
+      require = 0
+   )
+   private static void plaincraft$beginBlueprintPlacement(
+      LevelAccessor var0,
+      ServerLevel var1,
+      ChunkPos var2,
+      String var3,
+      String var4,
+      String var5,
+      BlockPos var6,
+      int[] var7,
+      int var8,
+      int var9,
+      boolean var10,
+      CallbackInfo var11
+   ) {
+      int var12 = var7.length > 0 ? var7[0] : 1;
+      int var13 = var7.length > 1 ? var7[1] : 0;
+      if (!TreePlacementIdempotency.begin(var1, var3, var4, var5, var6.getX(), var6.getY(), var6.getZ(), var12, var13, var8, var9, var10, var2.x, var2.z)) {
+         var11.cancel();
+      } else {
+         TreeShapeBlueprintCache.begin(var2.x, var2.z, var6.getX(), var6.getZ(), var12, var13, var9, var8);
+      }
+   }
 
-    @Redirect(method={"place(Lnet/minecraft/class_1936;Lnet/minecraft/class_3218;Lnet/minecraft/class_1923;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lnet/minecraft/class_2338;[IIIZ)V"}, at=@At(value="INVOKE", target="Ltannyjung/tanshugetrees_handcode/systems/Caches$TreeShape;getTreeShapeData(Ljava/lang/String;)[S"), remap=false, require=0)
-    private static short[] plaincraft$chunkShard(String string) {
-        return TreeShapeBlueprintCache.shapeData(string);
-    }
+   @Redirect(
+      method = {"place(Lnet/minecraft/class_1936;Lnet/minecraft/class_3218;Lnet/minecraft/class_1923;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lnet/minecraft/class_2338;[IIIZ)V"},
+      at = @At(
+         value = "INVOKE",
+         target = "Ltannyjung/tanshugetrees_handcode/systems/Caches$TreeShape;getTreeShapeData(Ljava/lang/String;)[S"
+      ),
+      remap = false,
+      require = 0
+   )
+   private static short[] plaincraft$chunkShard(String var0) {
+      return TreeShapeBlueprintCache.shapeData(var0);
+   }
 
-    @Inject(method={"place(Lnet/minecraft/class_1936;Lnet/minecraft/class_3218;Lnet/minecraft/class_1923;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lnet/minecraft/class_2338;[IIIZ)V"}, at={@At(value="RETURN")}, remap=false, require=0)
-    private static void plaincraft$completeBlueprintPlacement(CallbackInfo callbackInfo) {
-        TreeShapeBlueprintCache.end();
-        TreePlacementIdempotency.complete();
-    }
+   @Inject(
+      method = {"place(Lnet/minecraft/class_1936;Lnet/minecraft/class_3218;Lnet/minecraft/class_1923;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lnet/minecraft/class_2338;[IIIZ)V"},
+      at = {@At("RETURN")},
+      remap = false,
+      require = 0
+   )
+   private static void plaincraft$completeBlueprintPlacement(CallbackInfo var0) {
+      TreeShapeBlueprintCache.end();
+      TreePlacementIdempotency.complete();
+   }
 }
-

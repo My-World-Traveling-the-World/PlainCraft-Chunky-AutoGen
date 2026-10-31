@@ -1,32 +1,25 @@
-/*
- * Decompiled with CFR 0.152.
- */
 package local.plaincraftchunkyautogen;
 
 import java.util.concurrent.locks.LockSupport;
-import local.plaincraftchunkyautogen.AdaptiveChunkController;
-import local.plaincraftchunkyautogen.NormalPlayQoS;
 
 public final class HugeTreeRegionBoundaryYield {
-    private HugeTreeRegionBoundaryYield() {
-    }
+   private HugeTreeRegionBoundaryYield() {
+   }
 
-    public static boolean intraRegionYieldEnabled() {
-        return false;
-    }
+   public static boolean intraRegionYieldEnabled() {
+      return false;
+   }
 
-    public static void yieldAfterRegion() {
-        if (AdaptiveChunkController.hasActiveTasks()) {
-            return;
-        }
-        long l = Math.max(0L, NormalPlayQoS.hugeTreeYieldNanos());
-        if (l > 0L) {
-            LockSupport.parkNanos(l);
-        }
-    }
+   public static void yieldAfterRegion() {
+      if (!AdaptiveChunkController.hasActiveTasks()) {
+         long var0 = Math.max(0L, NormalPlayQoS.hugeTreeYieldNanos());
+         if (var0 > 0L) {
+            LockSupport.parkNanos(var0);
+         }
+      }
+   }
 
-    static long regionYieldNanosForTest(boolean bl, long l) {
-        return bl ? 0L : Math.max(0L, l);
-    }
+   static long regionYieldNanosForTest(boolean var0, long var1) {
+      return var0 ? 0L : Math.max(0L, var1);
+   }
 }
-

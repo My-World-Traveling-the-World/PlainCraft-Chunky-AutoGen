@@ -1,16 +1,3 @@
-/*
- * Decompiled with CFR 0.152.
- * 
- * Could not load the following classes:
- *  org.spongepowered.asm.mixin.Final
- *  org.spongepowered.asm.mixin.Mixin
- *  org.spongepowered.asm.mixin.Mutable
- *  org.spongepowered.asm.mixin.Shadow
- *  org.spongepowered.asm.mixin.injection.At
- *  org.spongepowered.asm.mixin.injection.Inject
- *  org.spongepowered.asm.mixin.injection.callback.CallbackInfo
- *  org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable
- */
 package local.plaincraftchunkyautogen.mixin;
 
 import java.lang.reflect.Array;
@@ -23,42 +10,54 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-@Mixin(targets={"local.plaincraftchunkyautogen.PlainCraftChunkyAutoGenModMenu$Preset"}, remap=false)
+@Mixin(
+   targets = {"local.plaincraftchunkyautogen.PlainCraftChunkyAutoGenModMenu$Preset"},
+   remap = false
+)
 public abstract class AutomaticChunkyPresetMixin {
-    @Shadow
-    @Final
-    @Mutable
-    private String key;
-    @Shadow
-    @Final
-    @Mutable
-    private String label;
-    @Shadow
-    @Final
-    @Mutable
-    private String summary;
+   @Shadow
+   @Final
+   @Mutable
+   private String key;
+   @Shadow
+   @Final
+   @Mutable
+   private String label;
+   @Shadow
+   @Final
+   @Mutable
+   private String summary;
 
-    @Inject(method={"values"}, at={@At(value="RETURN")}, cancellable=true)
-    private static void plaincraft$onlyAutomatic(CallbackInfoReturnable<Object> callbackInfoReturnable) {
-        Object[] objectArray;
-        Object object = callbackInfoReturnable.getReturnValue();
-        if (object instanceof Object[] && (objectArray = (Object[])object).length > 1) {
-            Object object2 = Array.newInstance(object.getClass().getComponentType(), 1);
-            Array.set(object2, 0, objectArray[0]);
-            callbackInfoReturnable.setReturnValue(object2);
-        }
-    }
+   @Inject(
+      method = {"values"},
+      at = {@At("RETURN")},
+      cancellable = true
+   )
+   private static void plaincraft$onlyAutomatic(CallbackInfoReturnable<Object> var0) {
+      Object var1 = var0.getReturnValue();
+      if (var1 instanceof Object[] var2 && var2.length > 1) {
+         Object var3 = Array.newInstance(var1.getClass().getComponentType(), 1);
+         Array.set(var3, 0, var2[0]);
+         var0.setReturnValue(var3);
+      }
+   }
 
-    @Inject(method={"<init>"}, at={@At(value="TAIL")})
-    private void plaincraft$automaticLabel(CallbackInfo callbackInfo) {
-        this.key = "auto";
-        this.label = "\u81ea\u52a8";
-        this.summary = "\u6839\u636e\u5f53\u524d\u786c\u4ef6\u548c\u8fd0\u884c\u538b\u529b\u81ea\u52a8\u51b3\u5b9a\u5e76\u53d1\u3002";
-    }
+   @Inject(
+      method = {"<init>"},
+      at = {@At("TAIL")}
+   )
+   private void plaincraft$automaticLabel(CallbackInfo var1) {
+      this.key = "auto";
+      this.label = "自动";
+      this.summary = "根据当前硬件和运行压力自动决定并发。";
+   }
 
-    @Inject(method={"toString"}, at={@At(value="HEAD")}, cancellable=true)
-    private void plaincraft$automaticToString(CallbackInfoReturnable<String> callbackInfoReturnable) {
-        callbackInfoReturnable.setReturnValue((Object)"\u81ea\u52a8");
-    }
+   @Inject(
+      method = {"toString"},
+      at = {@At("HEAD")},
+      cancellable = true
+   )
+   private void plaincraft$automaticToString(CallbackInfoReturnable<String> var1) {
+      var1.setReturnValue("自动");
+   }
 }
-

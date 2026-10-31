@@ -1,144 +1,147 @@
-/*
- * Decompiled with CFR 0.152.
- */
 package local.plaincraftchunkyautogen;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
-import local.plaincraftchunkyautogen.DiagnosticLog;
 
 public final class HugeTreeDetectionSingleFlight {
-    private static final ConcurrentHashMap<TreeKey, CompletableFuture<Void>> FLIGHTS = new ConcurrentHashMap();
-    private static final ThreadLocal<Owner> CURRENT_OWNER = new ThreadLocal();
-    private static final AtomicLong OWNERS = new AtomicLong();
-    private static final AtomicLong WAITS = new AtomicLong();
-    private static final AtomicLong WAIT_NANOS = new AtomicLong();
-    private static final AtomicLong FAST_PATHS = new AtomicLong();
+   private static final ConcurrentHashMap<HugeTreeDetectionSingleFlight.TreeKey, CompletableFuture<Void>> FLIGHTS = new ConcurrentHashMap<>();
+   private static final ThreadLocal<HugeTreeDetectionSingleFlight.Owner> CURRENT_OWNER = new ThreadLocal<>();
+   private static final AtomicLong OWNERS = new AtomicLong();
+   private static final AtomicLong WAITS = new AtomicLong();
+   private static final AtomicLong WAIT_NANOS = new AtomicLong();
+   private static final AtomicLong FAST_PATHS = new AtomicLong();
 
-    private HugeTreeDetectionSingleFlight() {
-    }
+   private HugeTreeDetectionSingleFlight() {
+   }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    public static void enter(Object object, String string, String string2, String string3, int n, int n2) {
-        CURRENT_OWNER.remove();
-        TreeKey treeKey = new TreeKey(object, string, string2, string3, n, n2);
-        CompletableFuture<Void> completableFuture = new CompletableFuture<Void>();
-        CompletableFuture<Void> completableFuture2 = FLIGHTS.putIfAbsent(treeKey, completableFuture);
-        if (completableFuture2 == null) {
-            OWNERS.incrementAndGet();
-            CURRENT_OWNER.set(new Owner(treeKey, completableFuture));
-            return;
-        }
-        if (completableFuture2.isDone()) {
-            FAST_PATHS.incrementAndGet();
-            HugeTreeDetectionSingleFlight.await(completableFuture2);
-            return;
-        }
-        WAITS.incrementAndGet();
-        long l = System.nanoTime();
-        try {
-            HugeTreeDetectionSingleFlight.await(completableFuture2);
-        }
-        finally {
-            WAIT_NANOS.addAndGet(System.nanoTime() - l);
-        }
-    }
+   public static void enter(Object var0, String var1, String var2, String var3, int var4, int var5) {
+      CURRENT_OWNER.remove();
+      HugeTreeDetectionSingleFlight.TreeKey var6 = new HugeTreeDetectionSingleFlight.TreeKey(var0, var1, var2, var3, var4, var5);
+      CompletableFuture var7 = new CompletableFuture();
+      CompletableFuture var8 = FLIGHTS.putIfAbsent(var6, var7);
+      if (var8 == null) {
+         OWNERS.incrementAndGet();
+         CURRENT_OWNER.set(new HugeTreeDetectionSingleFlight.Owner(var6, var7));
+      } else if (var8.isDone()) {
+         FAST_PATHS.incrementAndGet();
+         await(var8);
+      } else {
+         WAITS.incrementAndGet();
+         long var9 = System.nanoTime();
 
-    public static void exit() {
-        Owner owner = CURRENT_OWNER.get();
-        CURRENT_OWNER.remove();
-        if (owner != null) {
-            owner.future.complete(null);
-        }
-    }
+         try {
+            await(var8);
+         } finally {
+            WAIT_NANOS.addAndGet(System.nanoTime() - var9);
+         }
+      }
+   }
 
-    public static void reset() {
-        for (CompletableFuture<Void> completableFuture : FLIGHTS.values()) {
-            completableFuture.completeExceptionally(new IllegalStateException("Huge Trees task reset"));
-        }
-        FLIGHTS.clear();
-        CURRENT_OWNER.remove();
-        OWNERS.set(0L);
-        WAITS.set(0L);
-        WAIT_NANOS.set(0L);
-        FAST_PATHS.set(0L);
-    }
+   public static void exit() {
+      HugeTreeDetectionSingleFlight.Owner var0 = CURRENT_OWNER.get();
+      CURRENT_OWNER.remove();
+      if (var0 != null) {
+         var0.future.complete(null);
+      }
+   }
 
-    public static void logTelemetry() {
-        DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Huge Trees detection SingleFlight: owners=%d, waits=%d/%.1fms, fastPaths=%d, cached=%d.%n", OWNERS.get(), WAITS.get(), (double)WAIT_NANOS.get() / 1000000.0, FAST_PATHS.get(), FLIGHTS.size());
-    }
+   public static void reset() {
+      for (CompletableFuture var1 : FLIGHTS.values()) {
+         var1.completeExceptionally(new IllegalStateException("Huge Trees task reset"));
+      }
 
-    static long owners() {
-        return OWNERS.get();
-    }
+      FLIGHTS.clear();
+      CURRENT_OWNER.remove();
+      OWNERS.set(0L);
+      WAITS.set(0L);
+      WAIT_NANOS.set(0L);
+      FAST_PATHS.set(0L);
+   }
 
-    static long waits() {
-        return WAITS.get();
-    }
+   public static void logTelemetry() {
+      DiagnosticLog.infof(
+         "[PlainCraft Chunky AutoGen] Huge Trees detection SingleFlight: owners=%d, waits=%d/%.1fms, fastPaths=%d, cached=%d.%n",
+         OWNERS.get(),
+         WAITS.get(),
+         (double)WAIT_NANOS.get() / 1000000.0,
+         FAST_PATHS.get(),
+         FLIGHTS.size()
+      );
+   }
 
-    static long fastPaths() {
-        return FAST_PATHS.get();
-    }
+   static long owners() {
+      return OWNERS.get();
+   }
 
-    private static void await(CompletableFuture<Void> completableFuture) {
-        try {
-            completableFuture.join();
-        }
-        catch (CompletionException completionException) {
-            Throwable throwable = completionException.getCause();
-            if (throwable instanceof RuntimeException) {
-                RuntimeException runtimeException = (RuntimeException)throwable;
-                throw runtimeException;
-            }
-            throw completionException;
-        }
-    }
+   static long waits() {
+      return WAITS.get();
+   }
 
-    private static final class TreeKey {
-        private final Object world;
-        private final String dimension;
-        private final String id;
-        private final String chosen;
-        private final int centerX;
-        private final int centerZ;
-        private final int hash;
+   static long fastPaths() {
+      return FAST_PATHS.get();
+   }
 
-        private TreeKey(Object object, String string, String string2, String string3, int n, int n2) {
-            this.world = object;
-            this.dimension = string;
-            this.id = string2;
-            this.chosen = string3;
-            this.centerX = n;
-            this.centerZ = n2;
-            int n3 = System.identityHashCode(object);
-            n3 = 31 * n3 + string.hashCode();
-            n3 = 31 * n3 + string2.hashCode();
-            n3 = 31 * n3 + string3.hashCode();
-            n3 = 31 * n3 + n;
-            this.hash = n3 = 31 * n3 + n2;
-        }
+   private static void await(CompletableFuture<Void> var0) {
+      try {
+         var0.join();
+      } catch (CompletionException var4) {
+         if (var4.getCause() instanceof RuntimeException var3) {
+            throw var3;
+         } else {
+            throw var4;
+         }
+      }
+   }
 
-        public boolean equals(Object object) {
-            if (this == object) {
-                return true;
-            }
-            if (!(object instanceof TreeKey)) {
-                return false;
-            }
-            TreeKey treeKey = (TreeKey)object;
-            return this.world == treeKey.world && this.centerX == treeKey.centerX && this.centerZ == treeKey.centerZ && this.dimension.equals(treeKey.dimension) && this.id.equals(treeKey.id) && this.chosen.equals(treeKey.chosen);
-        }
+   private static record Owner(HugeTreeDetectionSingleFlight.TreeKey key, CompletableFuture<Void> future) {
+   }
 
-        public int hashCode() {
-            return this.hash;
-        }
-    }
+   private static final class TreeKey {
+      private final Object world;
+      private final String dimension;
+      private final String id;
+      private final String chosen;
+      private final int centerX;
+      private final int centerZ;
+      private final int hash;
 
-    private record Owner(TreeKey key, CompletableFuture<Void> future) {
-    }
+      private TreeKey(Object var1, String var2, String var3, String var4, int var5, int var6) {
+         this.world = var1;
+         this.dimension = var2;
+         this.id = var3;
+         this.chosen = var4;
+         this.centerX = var5;
+         this.centerZ = var6;
+         int var7 = System.identityHashCode(var1);
+         var7 = 31 * var7 + var2.hashCode();
+         var7 = 31 * var7 + var3.hashCode();
+         var7 = 31 * var7 + var4.hashCode();
+         var7 = 31 * var7 + var5;
+         var7 = 31 * var7 + var6;
+         this.hash = var7;
+      }
+
+      @Override
+      public boolean equals(Object var1) {
+         if (this == var1) {
+            return true;
+         } else {
+            return !(var1 instanceof HugeTreeDetectionSingleFlight.TreeKey var2)
+               ? false
+               : this.world == var2.world
+                  && this.centerX == var2.centerX
+                  && this.centerZ == var2.centerZ
+                  && this.dimension.equals(var2.dimension)
+                  && this.id.equals(var2.id)
+                  && this.chosen.equals(var2.chosen);
+         }
+      }
+
+      @Override
+      public int hashCode() {
+         return this.hash;
+      }
+   }
 }
-

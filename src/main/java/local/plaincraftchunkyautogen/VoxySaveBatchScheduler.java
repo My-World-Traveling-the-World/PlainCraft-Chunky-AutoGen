@@ -1,6 +1,3 @@
-/*
- * Decompiled with CFR 0.152.
- */
 package local.plaincraftchunkyautogen;
 
 import java.lang.reflect.Method;
@@ -16,376 +13,357 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import local.plaincraftchunkyautogen.AdaptiveChunkController;
-import local.plaincraftchunkyautogen.DiagnosticLog;
-import local.plaincraftchunkyautogen.SystemPressureMonitor;
-import local.plaincraftchunkyautogen.VoxySaveBackpressure;
 
 public final class VoxySaveBatchScheduler {
-    private static final int MINIMUM_BATCH_SIZE = 4;
-    private static final int MAXIMUM_BATCH_SIZE = 32;
-    private static final long MAX_DELAY_MICROS = 1500L;
-    private static final Map<Object, State> STATES = Collections.synchronizedMap(new WeakHashMap());
-    private static final ScheduledExecutorService FLUSHER = Executors.newSingleThreadScheduledExecutor(new DaemonFactory());
-    private static final ExecutorService EMERGENCY_DRAINERS = Executors.newFixedThreadPool(4, new EmergencyDaemonFactory());
-    private static final ThreadLocal<Boolean> DRAINING = ThreadLocal.withInitial(() -> false);
-    private static volatile Method executeMethod;
-    private static volatile Method stealMethod;
-    private static volatile Method numJobsMethod;
-    private static volatile int currentBatchSize;
-    private static volatile long lastBatchAdjustmentNanos;
-    private static volatile boolean initialDrainActive;
-    private static final ThreadLocal<ArrayDeque<Long>> SAVE_TIMINGS;
-    private static final AtomicLong SAVE_CALLS;
-    private static final AtomicLong SAVE_NANOS;
+   private static final int MINIMUM_BATCH_SIZE = 4;
+   private static final int MAXIMUM_BATCH_SIZE = 32;
+   private static final long MAX_DELAY_MICROS = 1500L;
+   private static final Map<Object, VoxySaveBatchScheduler.State> STATES = Collections.synchronizedMap(new WeakHashMap<>());
+   private static final ScheduledExecutorService FLUSHER = Executors.newSingleThreadScheduledExecutor(new VoxySaveBatchScheduler.DaemonFactory());
+   private static final ExecutorService EMERGENCY_DRAINERS = Executors.newFixedThreadPool(4, new VoxySaveBatchScheduler.EmergencyDaemonFactory());
+   private static final ThreadLocal<Boolean> DRAINING = ThreadLocal.withInitial(() -> false);
+   private static volatile Method executeMethod;
+   private static volatile Method stealMethod;
+   private static volatile Method numJobsMethod;
+   private static volatile int currentBatchSize = 12;
+   private static volatile long lastBatchAdjustmentNanos;
+   private static volatile boolean initialDrainActive;
+   private static final ThreadLocal<ArrayDeque<Long>> SAVE_TIMINGS = ThreadLocal.withInitial(ArrayDeque::new);
+   private static final AtomicLong SAVE_CALLS = new AtomicLong();
+   private static final AtomicLong SAVE_NANOS = new AtomicLong();
 
-    private VoxySaveBatchScheduler() {
-    }
+   private VoxySaveBatchScheduler() {
+   }
 
-    public static void submit(Object object, Object object2, Runnable runnable) {
-        int n;
-        State state = VoxySaveBatchScheduler.state(object, object2);
-        state.processJob = runnable;
-        if (!VoxySaveBatchScheduler.accelerated()) {
-            VoxySaveBatchScheduler.invokeExecute(object2, 1);
-            return;
-        }
-        int n2 = state.pending.incrementAndGet();
-        if (n2 >= (n = VoxySaveBatchScheduler.batchSize(state.service))) {
-            VoxySaveBatchScheduler.flush(state);
-        } else if (state.scheduled.compareAndSet(false, true)) {
+   public static void submit(Object var0, Object var1, Runnable var2) {
+      VoxySaveBatchScheduler.State var3 = state(var0, var1);
+      var3.processJob = var2;
+      if (!accelerated()) {
+         invokeExecute(var1, 1);
+      } else {
+         int var4 = var3.pending.incrementAndGet();
+         int var5 = batchSize(var3.service);
+         if (var4 >= var5) {
+            flush(var3);
+         } else if (var3.scheduled.compareAndSet(false, true)) {
             FLUSHER.schedule(() -> {
-                state.scheduled.set(false);
-                VoxySaveBatchScheduler.flush(state);
+               var3.scheduled.set(false);
+               flush(var3);
             }, 1500L, TimeUnit.MICROSECONDS);
-        }
-        VoxySaveBatchScheduler.updateEmergencyWorkers(state);
-    }
+         }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    public static int pending(Object object) {
-        Map<Object, State> map = STATES;
-        synchronized (map) {
-            State state = STATES.get(object);
-            return state == null ? 0 : state.pending.get();
-        }
-    }
+         updateEmergencyWorkers(var3);
+      }
+   }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    public static void flushOwner(Object object) {
-        State state;
-        Map<Object, State> map = STATES;
-        synchronized (map) {
-            state = STATES.get(object);
-        }
-        if (state != null) {
-            VoxySaveBatchScheduler.flush(state);
-        }
-    }
+   public static int pending(Object var0) {
+      synchronized (STATES) {
+         VoxySaveBatchScheduler.State var2 = STATES.get(var0);
+         return var2 == null ? 0 : var2.pending.get();
+      }
+   }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    public static void drainBatch(Object object, Runnable runnable) {
-        State state;
-        if (!VoxySaveBatchScheduler.accelerated() || DRAINING.get().booleanValue()) {
-            return;
-        }
-        Map<Object, State> map = STATES;
-        synchronized (map) {
-            state = STATES.get(object);
-        }
-        if (state == null) {
-            return;
-        }
-        DRAINING.set(true);
-        try {
-            int n = VoxySaveBatchScheduler.batchSize(state.service);
-            for (int i = 1; i < n && VoxySaveBatchScheduler.steal(state.service); ++i) {
-                runnable.run();
+   public static void flushOwner(Object var0) {
+      VoxySaveBatchScheduler.State var1;
+      synchronized (STATES) {
+         var1 = STATES.get(var0);
+      }
+
+      if (var1 != null) {
+         flush(var1);
+      }
+   }
+
+   public static void drainBatch(Object var0, Runnable var1) {
+      if (accelerated() && !DRAINING.get()) {
+         VoxySaveBatchScheduler.State var2;
+         synchronized (STATES) {
+            var2 = STATES.get(var0);
+         }
+
+         if (var2 != null) {
+            DRAINING.set(true);
+
+            try {
+               int var10 = batchSize(var2.service);
+
+               for (int var4 = 1; var4 < var10 && steal(var2.service); var4++) {
+                  var1.run();
+               }
+            } finally {
+               DRAINING.remove();
             }
-        }
-        finally {
-            DRAINING.remove();
-        }
-    }
+         }
+      }
+   }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    public static void requestEmergencyDrain() {
-        if (!VoxySaveBatchScheduler.accelerated()) {
-            return;
-        }
-        Map<Object, State> map = STATES;
-        synchronized (map) {
-            for (State state : STATES.values()) {
-                VoxySaveBatchScheduler.updateEmergencyWorkers(state);
+   public static void requestEmergencyDrain() {
+      if (accelerated()) {
+         synchronized (STATES) {
+            for (VoxySaveBatchScheduler.State var2 : STATES.values()) {
+               updateEmergencyWorkers(var2);
             }
-        }
-    }
+         }
+      }
+   }
 
-    public static void saveStarted() {
-        SAVE_TIMINGS.get().push(System.nanoTime());
-    }
+   public static void saveStarted() {
+      SAVE_TIMINGS.get().push(System.nanoTime());
+   }
 
-    public static void saveFinished() {
-        ArrayDeque<Long> arrayDeque = SAVE_TIMINGS.get();
-        if (!arrayDeque.isEmpty()) {
-            long l = System.nanoTime() - arrayDeque.pop();
-            SAVE_CALLS.incrementAndGet();
-            SAVE_NANOS.addAndGet(l);
-            SystemPressureMonitor.recordVoxySaveLatency(l);
-        }
-        if (arrayDeque.isEmpty()) {
-            SAVE_TIMINGS.remove();
-        }
-        VoxySaveBatchScheduler.requestEmergencyDrain();
-    }
+   public static void saveFinished() {
+      ArrayDeque var0 = SAVE_TIMINGS.get();
+      if (!var0.isEmpty()) {
+         long var1 = System.nanoTime() - (Long)var0.pop();
+         SAVE_CALLS.incrementAndGet();
+         SAVE_NANOS.addAndGet(var1);
+         SystemPressureMonitor.recordVoxySaveLatency(var1);
+      }
 
-    public static int currentBatchSize() {
-        return currentBatchSize;
-    }
+      if (var0.isEmpty()) {
+         SAVE_TIMINGS.remove();
+      }
 
-    public static void resetTelemetry() {
-        SAVE_CALLS.set(0L);
-        SAVE_NANOS.set(0L);
-    }
+      requestEmergencyDrain();
+   }
 
-    public static void logTelemetry() {
-        DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Voxy save telemetry: jobs=%d/%.1fms, batch=%d, finalPressure=%.2f.%n", SAVE_CALLS.get(), (double)SAVE_NANOS.get() / 1000000.0, currentBatchSize, VoxySaveBackpressure.pressureRatio());
-    }
+   public static int currentBatchSize() {
+      return currentBatchSize;
+   }
 
-    public static void setInitialDrainActive(boolean bl) {
-        initialDrainActive = bl;
-    }
+   public static void resetTelemetry() {
+      SAVE_CALLS.set(0L);
+      SAVE_NANOS.set(0L);
+   }
 
-    private static boolean accelerated() {
-        return !AdaptiveChunkController.foregroundActivityForScheduling() && (initialDrainActive || AdaptiveChunkController.turboModeActive());
-    }
+   public static void logTelemetry() {
+      DiagnosticLog.infof(
+         "[PlainCraft Chunky AutoGen] Voxy save telemetry: jobs=%d/%.1fms, batch=%d, finalPressure=%.2f.%n",
+         SAVE_CALLS.get(),
+         (double)SAVE_NANOS.get() / 1000000.0,
+         currentBatchSize,
+         VoxySaveBackpressure.pressureRatio()
+      );
+   }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    private static State state(Object object, Object object3) {
-        Map<Object, State> map = STATES;
-        synchronized (map) {
-            return STATES.computeIfAbsent(object, object2 -> new State(object3));
-        }
-    }
+   public static void setInitialDrainActive(boolean var0) {
+      initialDrainActive = var0;
+   }
 
-    private static void updateEmergencyWorkers(State state) {
-        int n;
-        state.targetEmergencyWorkers = n = VoxySaveBatchScheduler.emergencyWorkerTarget(state);
-        int n2 = state.activeEmergencyWorkers.get();
-        if (n != state.lastLoggedEmergencyTarget) {
-            state.lastLoggedEmergencyTarget = n;
-            DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Voxy emergency save workers=%d, jobs=%d, save-ewma=%.2fms.%n", n, VoxySaveBatchScheduler.numJobs(state.service) + state.pending.get(), SystemPressureMonitor.voxySaveLatencyMillis());
-        }
-        while (n2 < n) {
-            if (!state.activeEmergencyWorkers.compareAndSet(n2, n2 + 1)) {
-                n2 = state.activeEmergencyWorkers.get();
-                continue;
-            }
-            EMERGENCY_DRAINERS.execute(() -> VoxySaveBatchScheduler.emergencyDrain(state));
-            ++n2;
-        }
-    }
+   private static boolean accelerated() {
+      return !AdaptiveChunkController.foregroundActivityForScheduling() && (initialDrainActive || AdaptiveChunkController.turboModeActive());
+   }
 
-    private static int emergencyWorkerTarget(State state) {
-        int n;
-        Runnable runnable = state.processJob;
-        if (runnable == null || !VoxySaveBatchScheduler.accelerated()) {
+   private static VoxySaveBatchScheduler.State state(Object var0, Object var1) {
+      synchronized (STATES) {
+         return STATES.computeIfAbsent(var0, var1x -> new VoxySaveBatchScheduler.State(var1));
+      }
+   }
+
+   private static void updateEmergencyWorkers(VoxySaveBatchScheduler.State var0) {
+      int var1 = emergencyWorkerTarget(var0);
+      var0.targetEmergencyWorkers = var1;
+      int var2 = var0.activeEmergencyWorkers.get();
+      if (var1 != var0.lastLoggedEmergencyTarget) {
+         var0.lastLoggedEmergencyTarget = var1;
+         DiagnosticLog.infof(
+            "[PlainCraft Chunky AutoGen] Voxy emergency save workers=%d, jobs=%d, save-ewma=%.2fms.%n",
+            var1,
+            numJobs(var0.service) + var0.pending.get(),
+            SystemPressureMonitor.voxySaveLatencyMillis()
+         );
+      }
+
+      while (var2 < var1) {
+         if (!var0.activeEmergencyWorkers.compareAndSet(var2, var2 + 1)) {
+            var2 = var0.activeEmergencyWorkers.get();
+         } else {
+            EMERGENCY_DRAINERS.execute(() -> emergencyDrain(var0));
+            var2++;
+         }
+      }
+   }
+
+   private static int emergencyWorkerTarget(VoxySaveBatchScheduler.State var0) {
+      Runnable var1 = var0.processJob;
+      if (var1 != null && accelerated()) {
+         int var2 = numJobs(var0.service) + var0.pending.get();
+         int var3 = VoxySaveBackpressure.highWatermarkSections();
+         if (var2 < var3) {
             return 0;
-        }
-        int n2 = VoxySaveBatchScheduler.numJobs(state.service) + state.pending.get();
-        if (n2 < (n = VoxySaveBackpressure.highWatermarkSections())) {
-            return 0;
-        }
-        double d = SystemPressureMonitor.voxySaveLatencyMillis();
-        double d2 = SystemPressureMonitor.cpuLoad();
-        if (d >= 45.0 || d2 >= 0.98) {
-            return 0;
-        }
-        if (d >= 25.0 || d2 >= 0.94) {
-            return 1;
-        }
-        if (n2 >= n * 2 && d < 10.0 && d2 < 0.88) {
-            return 4;
-        }
-        if (n2 >= n * 3 / 2 && d < 15.0 && d2 < 0.92) {
-            return 3;
-        }
-        return 2;
-    }
-
-    private static void emergencyDrain(State state) {
-        DRAINING.set(true);
-        try {
-            VoxySaveBatchScheduler.flush(state);
-            int n = 0;
-            while (VoxySaveBatchScheduler.accelerated() && state.processJob != null && state.activeEmergencyWorkers.get() <= state.targetEmergencyWorkers && VoxySaveBatchScheduler.numJobs(state.service) + state.pending.get() > VoxySaveBackpressure.resumeWatermarkSections() && VoxySaveBatchScheduler.steal(state.service)) {
-                state.processJob.run();
-                if ((++n & 7) != 0) continue;
-                state.targetEmergencyWorkers = VoxySaveBatchScheduler.emergencyWorkerTarget(state);
+         } else {
+            double var4 = SystemPressureMonitor.voxySaveLatencyMillis();
+            double var6 = SystemPressureMonitor.cpuLoad();
+            if (var4 >= 45.0 || var6 >= 0.98) {
+               return 0;
+            } else if (var4 >= 25.0 || var6 >= 0.94) {
+               return 1;
+            } else if (var2 >= var3 * 2 && var4 < 10.0 && var6 < 0.88) {
+               return 4;
+            } else {
+               return var2 >= var3 * 3 / 2 && var4 < 15.0 && var6 < 0.92 ? 3 : 2;
             }
-        }
-        finally {
-            DRAINING.remove();
-            state.activeEmergencyWorkers.decrementAndGet();
-            FLUSHER.schedule(() -> VoxySaveBatchScheduler.updateEmergencyWorkers(state), 1L, TimeUnit.MILLISECONDS);
-        }
-    }
+         }
+      } else {
+         return 0;
+      }
+   }
 
-    private static void flush(State state) {
-        int n = state.pending.getAndSet(0);
-        if (n > 0) {
-            VoxySaveBatchScheduler.invokeExecute(state.service, n);
-        }
-    }
+   private static void emergencyDrain(VoxySaveBatchScheduler.State var0) {
+      DRAINING.set(true);
 
-    private static void invokeExecute(Object object, int n) {
-        try {
-            Method method = executeMethod;
-            if (method == null || !method.getDeclaringClass().isInstance(object)) {
-                method = object.getClass().getMethod("execute", new Class[0]);
-                method.setAccessible(true);
-                executeMethod = method;
+      try {
+         flush(var0);
+         int var1 = 0;
+
+         while (
+            accelerated()
+               && var0.processJob != null
+               && var0.activeEmergencyWorkers.get() <= var0.targetEmergencyWorkers
+               && numJobs(var0.service) + var0.pending.get() > VoxySaveBackpressure.resumeWatermarkSections()
+               && steal(var0.service)
+         ) {
+            var0.processJob.run();
+            if ((++var1 & 7) == 0) {
+               var0.targetEmergencyWorkers = emergencyWorkerTarget(var0);
             }
-            for (int i = 0; i < n; ++i) {
-                method.invoke(object, new Object[0]);
+         }
+      } finally {
+         DRAINING.remove();
+         var0.activeEmergencyWorkers.decrementAndGet();
+         FLUSHER.schedule(() -> updateEmergencyWorkers(var0), 1L, TimeUnit.MILLISECONDS);
+      }
+   }
+
+   private static void flush(VoxySaveBatchScheduler.State var0) {
+      int var1 = var0.pending.getAndSet(0);
+      if (var1 > 0) {
+         invokeExecute(var0.service, var1);
+      }
+   }
+
+   private static void invokeExecute(Object var0, int var1) {
+      try {
+         Method var2 = executeMethod;
+         if (var2 == null || !var2.getDeclaringClass().isInstance(var0)) {
+            var2 = var0.getClass().getMethod("execute");
+            var2.setAccessible(true);
+            executeMethod = var2;
+         }
+
+         for (int var3 = 0; var3 < var1; var3++) {
+            var2.invoke(var0);
+         }
+      } catch (ReflectiveOperationException var4) {
+         throw new IllegalStateException("Unable to dispatch Voxy save batch", var4);
+      }
+   }
+
+   private static boolean steal(Object var0) {
+      try {
+         Method var1 = stealMethod;
+         if (var1 == null || !var1.getDeclaringClass().isInstance(var0)) {
+            var1 = var0.getClass().getMethod("steal");
+            var1.setAccessible(true);
+            stealMethod = var1;
+         }
+
+         return (Boolean)var1.invoke(var0);
+      } catch (ReflectiveOperationException var2) {
+         throw new IllegalStateException("Unable to steal a queued Voxy save job", var2);
+      }
+   }
+
+   private static int batchSize(Object var0) {
+      long var1 = System.nanoTime();
+      if (lastBatchAdjustmentNanos != 0L && var1 - lastBatchAdjustmentNanos < 1000000000L) {
+         return currentBatchSize;
+      } else {
+         synchronized (VoxySaveBatchScheduler.class) {
+            if (lastBatchAdjustmentNanos != 0L && var1 - lastBatchAdjustmentNanos < 1000000000L) {
+               return currentBatchSize;
+            } else {
+               int var4 = numJobs(var0);
+               double var5 = SystemPressureMonitor.voxySaveLatencyMillis();
+               double var7 = SystemPressureMonitor.cpuLoad();
+               int var9 = currentBatchSize;
+               if (var7 >= 0.94 || var5 >= 35.0) {
+                  var9 -= 4;
+               } else if (var7 >= 0.86 || var5 >= 18.0) {
+                  var9 -= 2;
+               } else if (var4 >= 2048 && var5 < 12.0) {
+                  var9 += 4;
+               } else if (var4 >= 512 && var5 < 18.0) {
+                  var9 += 2;
+               } else if (var4 < 64 && var9 > 12) {
+                  var9--;
+               } else if (var4 >= 128 && var7 < 0.72 && var5 < 8.0) {
+                  var9++;
+               }
+
+               var9 = Math.max(4, Math.min(32, var9));
+               if (var9 != currentBatchSize || lastBatchAdjustmentNanos == 0L) {
+                  currentBatchSize = var9;
+                  DiagnosticLog.infof(
+                     "[PlainCraft Chunky AutoGen] Voxy save batch=%d, jobs=%d, cpu=%.0f%%, save-ewma=%.2fms.%n", var9, var4, var7 * 100.0, var5
+                  );
+               }
+
+               lastBatchAdjustmentNanos = var1;
+               return currentBatchSize;
             }
-        }
-        catch (ReflectiveOperationException reflectiveOperationException) {
-            throw new IllegalStateException("Unable to dispatch Voxy save batch", reflectiveOperationException);
-        }
-    }
+         }
+      }
+   }
 
-    private static boolean steal(Object object) {
-        try {
-            Method method = stealMethod;
-            if (method == null || !method.getDeclaringClass().isInstance(object)) {
-                method = object.getClass().getMethod("steal", new Class[0]);
-                method.setAccessible(true);
-                stealMethod = method;
-            }
-            return (Boolean)method.invoke(object, new Object[0]);
-        }
-        catch (ReflectiveOperationException reflectiveOperationException) {
-            throw new IllegalStateException("Unable to steal a queued Voxy save job", reflectiveOperationException);
-        }
-    }
+   private static int numJobs(Object var0) {
+      try {
+         Method var1 = numJobsMethod;
+         if (var1 == null || !var1.getDeclaringClass().isInstance(var0)) {
+            var1 = var0.getClass().getMethod("numJobs");
+            var1.setAccessible(true);
+            numJobsMethod = var1;
+         }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    private static int batchSize(Object object) {
-        long l = System.nanoTime();
-        if (lastBatchAdjustmentNanos != 0L && l - lastBatchAdjustmentNanos < 1000000000L) {
-            return currentBatchSize;
-        }
-        Class<VoxySaveBatchScheduler> clazz = VoxySaveBatchScheduler.class;
-        synchronized (VoxySaveBatchScheduler.class) {
-            if (lastBatchAdjustmentNanos != 0L && l - lastBatchAdjustmentNanos < 1000000000L) {
-                // ** MonitorExit[var3_2] (shouldn't be in output)
-                return currentBatchSize;
-            }
-            int n = VoxySaveBatchScheduler.numJobs(object);
-            double d = SystemPressureMonitor.voxySaveLatencyMillis();
-            double d2 = SystemPressureMonitor.cpuLoad();
-            int n2 = currentBatchSize;
-            if (d2 >= 0.94 || d >= 35.0) {
-                n2 -= 4;
-            } else if (d2 >= 0.86 || d >= 18.0) {
-                n2 -= 2;
-            } else if (n >= 2048 && d < 12.0) {
-                n2 += 4;
-            } else if (n >= 512 && d < 18.0) {
-                n2 += 2;
-            } else if (n < 64 && n2 > 12) {
-                --n2;
-            } else if (n >= 128 && d2 < 0.72 && d < 8.0) {
-                ++n2;
-            }
-            n2 = Math.max(4, Math.min(32, n2));
-            if (n2 != currentBatchSize || lastBatchAdjustmentNanos == 0L) {
-                currentBatchSize = n2;
-                DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Voxy save batch=%d, jobs=%d, cpu=%.0f%%, save-ewma=%.2fms.%n", n2, n, d2 * 100.0, d);
-            }
-            lastBatchAdjustmentNanos = l;
-            // ** MonitorExit[var3_2] (shouldn't be in output)
-            return currentBatchSize;
-        }
-    }
+         return Math.max(0, (Integer)var1.invoke(var0));
+      } catch (ReflectiveOperationException var2) {
+         return 0;
+      }
+   }
 
-    private static int numJobs(Object object) {
-        try {
-            Method method = numJobsMethod;
-            if (method == null || !method.getDeclaringClass().isInstance(object)) {
-                method = object.getClass().getMethod("numJobs", new Class[0]);
-                method.setAccessible(true);
-                numJobsMethod = method;
-            }
-            return Math.max(0, (Integer)method.invoke(object, new Object[0]));
-        }
-        catch (ReflectiveOperationException reflectiveOperationException) {
-            return 0;
-        }
-    }
+   private static final class DaemonFactory implements ThreadFactory {
+      @Override
+      public Thread newThread(Runnable var1) {
+         Thread var2 = new Thread(var1, "PlainCraft Voxy save batch dispatcher");
+         var2.setDaemon(true);
+         var2.setPriority(6);
+         return var2;
+      }
+   }
 
-    static {
-        currentBatchSize = 12;
-        SAVE_TIMINGS = ThreadLocal.withInitial(ArrayDeque::new);
-        SAVE_CALLS = new AtomicLong();
-        SAVE_NANOS = new AtomicLong();
-    }
+   private static final class EmergencyDaemonFactory implements ThreadFactory {
+      private final AtomicInteger sequence = new AtomicInteger();
 
-    private static final class State {
-        private final Object service;
-        private final AtomicInteger pending = new AtomicInteger();
-        private final AtomicBoolean scheduled = new AtomicBoolean();
-        private final AtomicInteger activeEmergencyWorkers = new AtomicInteger();
-        private volatile Runnable processJob;
-        private volatile int targetEmergencyWorkers;
-        private volatile int lastLoggedEmergencyTarget = -1;
+      @Override
+      public Thread newThread(Runnable var1) {
+         Thread var2 = new Thread(var1, "PlainCraft Voxy emergency save drainer-" + this.sequence.incrementAndGet());
+         var2.setDaemon(true);
+         var2.setPriority(6);
+         return var2;
+      }
+   }
 
-        private State(Object object) {
-            this.service = object;
-        }
-    }
+   private static final class State {
+      private final Object service;
+      private final AtomicInteger pending = new AtomicInteger();
+      private final AtomicBoolean scheduled = new AtomicBoolean();
+      private final AtomicInteger activeEmergencyWorkers = new AtomicInteger();
+      private volatile Runnable processJob;
+      private volatile int targetEmergencyWorkers;
+      private volatile int lastLoggedEmergencyTarget = -1;
 
-    private static final class DaemonFactory
-    implements ThreadFactory {
-        private DaemonFactory() {
-        }
-
-        @Override
-        public Thread newThread(Runnable runnable) {
-            Thread thread = new Thread(runnable, "PlainCraft Voxy save batch dispatcher");
-            thread.setDaemon(true);
-            thread.setPriority(6);
-            return thread;
-        }
-    }
-
-    private static final class EmergencyDaemonFactory
-    implements ThreadFactory {
-        private final AtomicInteger sequence = new AtomicInteger();
-
-        private EmergencyDaemonFactory() {
-        }
-
-        @Override
-        public Thread newThread(Runnable runnable) {
-            Thread thread = new Thread(runnable, "PlainCraft Voxy emergency save drainer-" + this.sequence.incrementAndGet());
-            thread.setDaemon(true);
-            thread.setPriority(6);
-            return thread;
-        }
-    }
+      private State(Object var1) {
+         this.service = var1;
+      }
+   }
 }
-

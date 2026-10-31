@@ -1,13 +1,9 @@
-/*
- * Decompiled with CFR 0.152.
- */
 package local.plaincraftchunkyautogen;
 
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
@@ -15,121 +11,137 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 
 public final class ChunkyTaskDrain {
-    private static volatile Settings SETTINGS = Settings.load();
-    private static final ConcurrentHashMap<Object, AtomicInteger> IN_FLIGHT = new ConcurrentHashMap();
+   /**
+    * 2026-10-31 重建（反编译丢失）：TaskMemoryCleanup 日志要打印这两个数，
+    * Vineflower 只留调用点、丢了方法体。语义依据：IN_FLIGHT 是
+    * ConcurrentHashMap<Object,AtomicInteger> 的任务计数表 ——
+    * trackedTasks 取被跟踪任务数（键数），totalInFlight 取在飞计数总和。
+    */
+   public static int trackedTasks() {
+      return IN_FLIGHT.size();
+   }
 
-    private ChunkyTaskDrain() {
-    }
+   public static int totalInFlight() {
+      int var0 = 0;
+      for (AtomicInteger var2 : IN_FLIGHT.values()) {
+         var0 += var2.get();
+      }
+      return var0;
+   }
+   private static volatile ChunkyTaskDrain.Settings SETTINGS = ChunkyTaskDrain.Settings.load();
+   private static final ConcurrentHashMap<Object, AtomicInteger> IN_FLIGHT = new ConcurrentHashMap<>();
 
-    static void reloadSettings() {
-        SETTINGS = Settings.load();
-    }
+   private ChunkyTaskDrain() {
+   }
 
-    public static void onTaskStart(Object object) {
-        if (ChunkyTaskDrain.SETTINGS.enabled) {
-            IN_FLIGHT.put(object, new AtomicInteger());
-        }
-    }
+   static void reloadSettings() {
+      SETTINGS = ChunkyTaskDrain.Settings.load();
+   }
 
-    public static void onPermitAcquired(Object object2) {
-        if (!ChunkyTaskDrain.SETTINGS.enabled) {
-            return;
-        }
-        IN_FLIGHT.computeIfAbsent(object2, object -> new AtomicInteger()).incrementAndGet();
-    }
+   public static void onTaskStart(Object var0) {
+      if (SETTINGS.enabled) {
+         IN_FLIGHT.put(var0, new AtomicInteger());
+      }
+   }
 
-    public static void onChunkCallbackFinished(Object object) {
-        AtomicInteger atomicInteger = IN_FLIGHT.get(object);
-        if (atomicInteger == null) {
-            return;
-        }
-        int n = atomicInteger.decrementAndGet();
-        if (n < 0) {
-            atomicInteger.compareAndSet(n, 0);
-        }
-    }
+   public static void onPermitAcquired(Object var0) {
+      if (SETTINGS.enabled) {
+         IN_FLIGHT.computeIfAbsent(var0, var0x -> new AtomicInteger()).incrementAndGet();
+      }
+   }
 
-    public static void awaitTaskDrain(Object object) {
-        long l;
-        if (!ChunkyTaskDrain.SETTINGS.enabled) {
-            return;
-        }
-        AtomicInteger atomicInteger = IN_FLIGHT.get(object);
-        if (atomicInteger == null || atomicInteger.get() <= 0) {
-            return;
-        }
-        long l2 = l = System.nanoTime();
-        while (atomicInteger.get() > 0) {
-            if (Thread.interrupted()) {
-                Thread.currentThread().interrupt();
-                return;
+   public static void onChunkCallbackFinished(Object var0) {
+      AtomicInteger var1 = IN_FLIGHT.get(var0);
+      if (var1 != null) {
+         int var2 = var1.decrementAndGet();
+         if (var2 < 0) {
+            var1.compareAndSet(var2, 0);
+         }
+      }
+   }
+
+   public static void awaitTaskDrain(Object var0) {
+      if (SETTINGS.enabled) {
+         AtomicInteger var1 = IN_FLIGHT.get(var0);
+         if (var1 != null && var1.get() > 0) {
+            long var2 = System.nanoTime();
+
+            for (long var4 = var2; var1.get() > 0; LockSupport.parkNanos(SETTINGS.pollNanos)) {
+               if (Thread.interrupted()) {
+                  Thread.currentThread().interrupt();
+                  return;
+               }
+
+               long var6 = System.nanoTime();
+               if (var6 - var2 >= SETTINGS.maxWaitNanos) {
+                  System.err.println("[PlainCraft Chunky AutoGen] Timed out waiting for " + var1.get() + " final Chunky callbacks.");
+                  return;
+               }
+
+               if (var6 - var4 >= SETTINGS.logIntervalNanos) {
+                  var4 = var6;
+                  System.out.println("[PlainCraft Chunky AutoGen] Waiting for " + var1.get() + " final Chunky callbacks before completing the task.");
+               }
             }
-            long l3 = System.nanoTime();
-            if (l3 - l >= ChunkyTaskDrain.SETTINGS.maxWaitNanos) {
-                System.err.println("[PlainCraft Chunky AutoGen] Timed out waiting for " + atomicInteger.get() + " final Chunky callbacks.");
-                return;
-            }
-            if (l3 - l2 >= ChunkyTaskDrain.SETTINGS.logIntervalNanos) {
-                l2 = l3;
-                System.out.println("[PlainCraft Chunky AutoGen] Waiting for " + atomicInteger.get() + " final Chunky callbacks before completing the task.");
-            }
-            LockSupport.parkNanos(ChunkyTaskDrain.SETTINGS.pollNanos);
-        }
-    }
+         }
+      }
+   }
 
-    public static void onTaskEnd(Object object) {
-        AtomicInteger atomicInteger = IN_FLIGHT.remove(object);
-        if (atomicInteger != null && atomicInteger.get() > 0) {
-            System.err.println("[PlainCraft Chunky AutoGen] Chunky task ended with " + atomicInteger.get() + " callbacks still in flight.");
-        }
-    }
+   public static void onTaskEnd(Object var0) {
+      AtomicInteger var1 = IN_FLIGHT.remove(var0);
+      if (var1 != null && var1.get() > 0) {
+         System.err.println("[PlainCraft Chunky AutoGen] Chunky task ended with " + var1.get() + " callbacks still in flight.");
+      }
+   }
 
-    public static int inFlight(Object object) {
-        AtomicInteger atomicInteger = IN_FLIGHT.get(object);
-        return atomicInteger == null ? 0 : Math.max(0, atomicInteger.get());
-    }
+   public static int inFlight(Object var0) {
+      AtomicInteger var1 = IN_FLIGHT.get(var0);
+      return var1 == null ? 0 : Math.max(0, var1.get());
+   }
 
-    private record Settings(boolean enabled, long pollNanos, long maxWaitNanos, long logIntervalNanos) {
-        private static Settings load() {
-            Properties properties = Settings.loadProperties();
-            int n = Settings.readInt(properties, "chunkyDrainPollMicros", 500, 50, 10000);
-            int n2 = Settings.readInt(properties, "chunkyDrainMaxWaitSeconds", 300, 5, 1800);
-            int n3 = Settings.readInt(properties, "chunkyDrainLogSeconds", 5, 1, 60);
-            return new Settings(Settings.readBoolean(properties, "chunkyDrainEnabled", true), (long)n * 1000L, (long)n2 * 1000000000L, (long)n3 * 1000000000L);
-        }
+   private static record Settings(boolean enabled, long pollNanos, long maxWaitNanos, long logIntervalNanos) {
+      private static ChunkyTaskDrain.Settings load() {
+         Properties var0 = loadProperties();
+         int var1 = readInt(var0, "chunkyDrainPollMicros", 500, 50, 10000);
+         int var2 = readInt(var0, "chunkyDrainMaxWaitSeconds", 300, 5, 1800);
+         int var3 = readInt(var0, "chunkyDrainLogSeconds", 5, 1, 60);
+         return new ChunkyTaskDrain.Settings(
+            readBoolean(var0, "chunkyDrainEnabled", true), (long)var1 * 1000L, (long)var2 * 1000000000L, (long)var3 * 1000000000L
+         );
+      }
 
-        private static Properties loadProperties() {
-            Properties properties = new Properties();
-            Path path = Path.of("config", "plaincraft-chunky-autogen.properties");
-            if (!Files.isRegularFile(path, new LinkOption[0])) {
-                return properties;
+      private static Properties loadProperties() {
+         Properties var0 = new Properties();
+         Path var1 = Path.of("config", "plaincraft-chunky-autogen.properties");
+         if (!Files.isRegularFile(var1)) {
+            return var0;
+         } else {
+            try (BufferedReader var2 = Files.newBufferedReader(var1, StandardCharsets.UTF_8)) {
+               var0.load(var2);
+            } catch (IOException var7) {
+               System.err.println("[PlainCraft Chunky AutoGen] Failed to read Chunky drain settings: " + var7.getMessage());
             }
-            try (BufferedReader bufferedReader = Files.newBufferedReader(path, StandardCharsets.UTF_8);){
-                properties.load(bufferedReader);
-            }
-            catch (IOException iOException) {
-                System.err.println("[PlainCraft Chunky AutoGen] Failed to read Chunky drain settings: " + iOException.getMessage());
-            }
-            return properties;
-        }
 
-        private static boolean readBoolean(Properties properties, String string, boolean bl) {
-            String string2 = properties.getProperty(string);
-            return string2 == null ? bl : Boolean.parseBoolean(string2.trim());
-        }
+            return var0;
+         }
+      }
 
-        private static int readInt(Properties properties, String string, int n, int n2, int n3) {
-            String string2 = properties.getProperty(string);
-            if (string2 == null) {
-                return n;
-            }
+      private static boolean readBoolean(Properties var0, String var1, boolean var2) {
+         String var3 = var0.getProperty(var1);
+         return var3 == null ? var2 : Boolean.parseBoolean(var3.trim());
+      }
+
+      private static int readInt(Properties var0, String var1, int var2, int var3, int var4) {
+         String var5 = var0.getProperty(var1);
+         if (var5 == null) {
+            return var2;
+         } else {
             try {
-                return Math.max(n2, Math.min(n3, Integer.parseInt(string2.trim())));
+               return Math.max(var3, Math.min(var4, Integer.parseInt(var5.trim())));
+            } catch (NumberFormatException var7) {
+               return var2;
             }
-            catch (NumberFormatException numberFormatException) {
-                return n;
-            }
-        }
-    }
+         }
+      }
+   }
 }
-

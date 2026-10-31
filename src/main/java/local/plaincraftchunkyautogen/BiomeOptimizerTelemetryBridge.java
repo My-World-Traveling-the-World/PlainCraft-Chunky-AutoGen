@@ -1,73 +1,66 @@
-/*
- * Decompiled with CFR 0.152.
- */
 package local.plaincraftchunkyautogen;
 
 import java.lang.reflect.Method;
-import local.plaincraftchunkyautogen.DiagnosticLog;
 
 public final class BiomeOptimizerTelemetryBridge {
-    private static volatile Hooks hooks;
-    private static volatile boolean resolved;
+   private static volatile BiomeOptimizerTelemetryBridge.Hooks hooks;
+   private static volatile boolean resolved;
 
-    private BiomeOptimizerTelemetryBridge() {
-    }
+   private BiomeOptimizerTelemetryBridge() {
+   }
 
-    public static void reset() {
-        Hooks hooks = BiomeOptimizerTelemetryBridge.resolve();
-        if (hooks == null) {
-            return;
-        }
-        BiomeOptimizerTelemetryBridge.invoke(hooks.resetTelemetry());
-        BiomeOptimizerTelemetryBridge.invoke(hooks.selfAudit());
-        DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Biome optimizer telemetry bridge=active.", new Object[0]);
-    }
+   public static void reset() {
+      BiomeOptimizerTelemetryBridge.Hooks var0 = resolve();
+      if (var0 != null) {
+         invoke(var0.resetTelemetry());
+         invoke(var0.selfAudit());
+         DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Biome optimizer telemetry bridge=active.");
+      }
+   }
 
-    public static void log() {
-        Hooks hooks = BiomeOptimizerTelemetryBridge.resolve();
-        if (hooks != null) {
-            BiomeOptimizerTelemetryBridge.invoke(hooks.logTelemetry());
-        }
-    }
+   public static void log() {
+      BiomeOptimizerTelemetryBridge.Hooks var0 = resolve();
+      if (var0 != null) {
+         invoke(var0.logTelemetry());
+      }
+   }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    private static Hooks resolve() {
-        if (resolved) {
-            return hooks;
-        }
-        Class<BiomeOptimizerTelemetryBridge> clazz = BiomeOptimizerTelemetryBridge.class;
-        synchronized (BiomeOptimizerTelemetryBridge.class) {
+   private static BiomeOptimizerTelemetryBridge.Hooks resolve() {
+      if (resolved) {
+         return hooks;
+      } else {
+         synchronized (BiomeOptimizerTelemetryBridge.class) {
             if (resolved) {
-                // ** MonitorExit[var0] (shouldn't be in output)
-                return hooks;
-            }
-            try {
-                ClassLoader classLoader = BiomeOptimizerTelemetryBridge.class.getClassLoader();
-                Class<?> clazz2 = Class.forName("local.plaincraftbiomeoptimizer.BiomeOptimizerTelemetry", false, classLoader);
-                Class<?> clazz3 = Class.forName("local.plaincraftbiomeoptimizer.MixinSelfAudit", false, classLoader);
-                hooks = new Hooks(clazz2.getMethod("resetTelemetry", new Class[0]), clazz2.getMethod("logTelemetry", new Class[0]), clazz3.getMethod("run", new Class[0]));
-            }
-            catch (ReflectiveOperationException reflectiveOperationException) {
-                hooks = null;
-            }
-            resolved = true;
-            // ** MonitorExit[var0] (shouldn't be in output)
-            return hooks;
-        }
-    }
+               return hooks;
+            } else {
+               try {
+                  ClassLoader var1 = BiomeOptimizerTelemetryBridge.class.getClassLoader();
+                  Class var2 = Class.forName("local.plaincraftbiomeoptimizer.BiomeOptimizerTelemetry", false, var1);
+                  Class var3 = Class.forName("local.plaincraftbiomeoptimizer.MixinSelfAudit", false, var1);
+                  hooks = new BiomeOptimizerTelemetryBridge.Hooks(var2.getMethod("resetTelemetry"), var2.getMethod("logTelemetry"), var3.getMethod("run"));
+               } catch (ReflectiveOperationException var5) {
+                  hooks = null;
+               }
 
-    private static void invoke(Method method) {
-        try {
-            method.invoke(null, new Object[0]);
-        }
-        catch (ReflectiveOperationException reflectiveOperationException) {
-            DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Biome optimizer telemetry invocation failed: %s: %s.", reflectiveOperationException.getClass().getSimpleName(), String.valueOf(reflectiveOperationException.getMessage()));
-        }
-    }
+               resolved = true;
+               return hooks;
+            }
+         }
+      }
+   }
 
-    private record Hooks(Method resetTelemetry, Method logTelemetry, Method selfAudit) {
-    }
+   private static void invoke(Method var0) {
+      try {
+         var0.invoke(null);
+      } catch (ReflectiveOperationException var2) {
+         DiagnosticLog.infof(
+            "[PlainCraft Chunky AutoGen] Biome optimizer telemetry invocation failed: %s: %s.",
+            var2.getClass().getSimpleName(),
+            String.valueOf(var2.getMessage())
+         );
+      }
+   }
+
+   private static record Hooks(Method resetTelemetry, Method logTelemetry, Method selfAudit) {
+   }
 }
-

@@ -1,6 +1,3 @@
-/*
- * Decompiled with CFR 0.152.
- */
 package local.plaincraftchunkyautogen;
 
 import java.io.ByteArrayOutputStream;
@@ -8,281 +5,282 @@ import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Map.Entry;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class TreePlacerRegionIndex {
-    private static final int RECORD_BYTES = 28;
-    private static final int MAXIMUM_REGIONS = 128;
-    private static final ConcurrentHashMap<String, RegionIndex> REGIONS = new ConcurrentHashMap();
-    private static final AtomicLong HITS = new AtomicLong();
-    private static final AtomicLong MISSES = new AtomicLong();
-    private static final AtomicLong LOAD_NANOS = new AtomicLong();
-    private static final AtomicLong EVICTIONS = new AtomicLong();
-    private static final AtomicInteger HIGH_WATER_REGIONS = new AtomicInteger();
-    private static volatile Reflection reflection;
+   private static final int RECORD_BYTES = 28;
+   private static final int MAXIMUM_REGIONS = 128;
+   private static final ConcurrentHashMap<String, TreePlacerRegionIndex.RegionIndex> REGIONS = new ConcurrentHashMap<>();
+   private static final AtomicLong HITS = new AtomicLong();
+   private static final AtomicLong MISSES = new AtomicLong();
+   private static final AtomicLong LOAD_NANOS = new AtomicLong();
+   private static final AtomicLong EVICTIONS = new AtomicLong();
+   private static final AtomicInteger HIGH_WATER_REGIONS = new AtomicInteger();
+   private static volatile TreePlacerRegionIndex.Reflection reflection;
 
-    private TreePlacerRegionIndex() {
-    }
+   private TreePlacerRegionIndex() {
+   }
 
-    public static ByteBuffer get(String string, Object object) {
-        try {
-            Reflection reflection = TreePlacerRegionIndex.reflection();
-            int n = reflection.chunkX.getInt(object);
-            int n2 = reflection.chunkZ.getInt(object);
-            return TreePlacerRegionIndex.get(Path.of(reflection.worldPath(), new String[0]), string, n, n2);
-        }
-        catch (Throwable throwable) {
-            System.err.println("[PlainCraft Chunky AutoGen] TreePlacer region index failed: " + String.valueOf(throwable));
-            return ByteBuffer.allocate(0);
-        }
-    }
+   public static ByteBuffer get(String var0, Object var1) {
+      try {
+         TreePlacerRegionIndex.Reflection var2 = reflection();
+         int var3 = var2.chunkX.getInt(var1);
+         int var4 = var2.chunkZ.getInt(var1);
+         return get(Path.of(var2.worldPath()), var0, var3, var4);
+      } catch (Throwable var5) {
+         System.err.println("[PlainCraft Chunky AutoGen] TreePlacer region index failed: " + var5);
+         return ByteBuffer.allocate(0);
+      }
+   }
 
-    static ByteBuffer get(Path path, String string2, int n, int n2) {
-        try {
-            int n3 = n >> 5;
-            int n4 = n2 >> 5;
-            Path path2 = path.resolve("world_gen").resolve("place").resolve(string2).resolve(n3 + "," + n4 + ".bin").toAbsolutePath().normalize();
-            FileSignature fileSignature = TreePlacerRegionIndex.signature(path2);
-            String string3 = path2.toString();
-            RegionIndex regionIndex2 = REGIONS.get(string3);
-            if (regionIndex2 != null && regionIndex2.signature.equals(fileSignature)) {
-                HITS.incrementAndGet();
-                regionIndex2.lastAccessNanos = System.nanoTime();
-                return regionIndex2.buffer(n, n2);
-            }
+   static ByteBuffer get(Path var0, String var1, int var2, int var3) {
+      try {
+         int var4 = var2 >> 5;
+         int var5 = var3 >> 5;
+         Path var6 = var0.resolve("world_gen").resolve("place").resolve(var1).resolve(var4 + "," + var5 + ".bin").toAbsolutePath().normalize();
+         TreePlacerRegionIndex.FileSignature var7 = signature(var6);
+         String var8 = var6.toString();
+         TreePlacerRegionIndex.RegionIndex var9 = REGIONS.get(var8);
+         if (var9 != null && var9.signature.equals(var7)) {
+            HITS.incrementAndGet();
+            var9.lastAccessNanos = System.nanoTime();
+            return var9.buffer(var2, var3);
+         } else {
             MISSES.incrementAndGet();
-            RegionIndex regionIndex3 = REGIONS.compute(string3, (string, regionIndex) -> {
-                FileSignature fileSignature = TreePlacerRegionIndex.signature(path2);
-                if (regionIndex != null && regionIndex.signature.equals(fileSignature)) {
-                    return regionIndex;
-                }
-                return TreePlacerRegionIndex.load(path2, fileSignature, n3, n4);
+            TreePlacerRegionIndex.RegionIndex var10 = REGIONS.compute(var8, (var3x, var4x) -> {
+               TreePlacerRegionIndex.FileSignature var5x = signature(var6);
+               return (TreePlacerRegionIndex.RegionIndex)(var4x != null && var4x.signature.equals(var5x) ? var4x : load(var6, var5x, var4, var5));
             });
-            TreePlacerRegionIndex.trim();
-            TreePlacerRegionIndex.recordHighWater();
-            return regionIndex3.buffer(n, n2);
-        }
-        catch (Throwable throwable) {
-            System.err.println("[PlainCraft Chunky AutoGen] TreePlacer region index failed: " + String.valueOf(throwable));
-            return ByteBuffer.allocate(0);
-        }
-    }
+            trim();
+            recordHighWater();
+            return var10.buffer(var2, var3);
+         }
+      } catch (Throwable var11) {
+         System.err.println("[PlainCraft Chunky AutoGen] TreePlacer region index failed: " + var11);
+         return ByteBuffer.allocate(0);
+      }
+   }
 
-    public static void prewarmRegion(Path path, String string2, int n, int n2) {
-        try {
-            Path path2 = path.resolve("world_gen").resolve("place").resolve(string2).resolve(n + "," + n2 + ".bin").toAbsolutePath().normalize();
-            FileSignature fileSignature = TreePlacerRegionIndex.signature(path2);
-            REGIONS.compute(path2.toString(), (string, regionIndex) -> {
-                if (regionIndex != null && regionIndex.signature.equals(fileSignature)) {
-                    return regionIndex;
-                }
-                return TreePlacerRegionIndex.load(path2, fileSignature, n, n2);
-            });
-            TreePlacerRegionIndex.trim();
-            TreePlacerRegionIndex.recordHighWater();
-        }
-        catch (Throwable throwable) {
-            System.err.println("[PlainCraft Chunky AutoGen] TreePlacer region prewarm failed: " + String.valueOf(throwable));
-        }
-    }
+   public static void prewarmRegion(Path var0, String var1, int var2, int var3) {
+      try {
+         Path var4 = var0.resolve("world_gen").resolve("place").resolve(var1).resolve(var2 + "," + var3 + ".bin").toAbsolutePath().normalize();
+         TreePlacerRegionIndex.FileSignature var5 = signature(var4);
+         REGIONS.compute(
+            var4.toString(),
+            (var4x, var5x) -> (TreePlacerRegionIndex.RegionIndex)(var5x != null && var5x.signature.equals(var5) ? var5x : load(var4, var5, var2, var3))
+         );
+         trim();
+         recordHighWater();
+      } catch (Throwable var6) {
+         System.err.println("[PlainCraft Chunky AutoGen] TreePlacer region prewarm failed: " + var6);
+      }
+   }
 
-    public static void clear() {
-        REGIONS.clear();
-    }
+   public static void clear() {
+      REGIONS.clear();
+   }
 
-    public static long hits() {
-        return HITS.get();
-    }
+   public static long hits() {
+      return HITS.get();
+   }
 
-    public static long misses() {
-        return MISSES.get();
-    }
+   public static long misses() {
+      return MISSES.get();
+   }
 
-    public static long loadNanos() {
-        return LOAD_NANOS.get();
-    }
+   public static long loadNanos() {
+      return LOAD_NANOS.get();
+   }
 
-    public static int cachedRegions() {
-        return REGIONS.size();
-    }
+   public static int cachedRegions() {
+      return REGIONS.size();
+   }
 
-    public static long evictions() {
-        return EVICTIONS.get();
-    }
+   public static long evictions() {
+      return EVICTIONS.get();
+   }
 
-    public static int highWaterRegions() {
-        return HIGH_WATER_REGIONS.get();
-    }
+   public static int highWaterRegions() {
+      return HIGH_WATER_REGIONS.get();
+   }
 
-    public static long estimatedBytes() {
-        long l = 0L;
-        for (RegionIndex regionIndex : REGIONS.values()) {
-            l += regionIndex.estimatedBytes();
-        }
-        return l;
-    }
+   public static long estimatedBytes() {
+      long var0 = 0L;
 
-    public static void resetTelemetry() {
-        HITS.set(0L);
-        MISSES.set(0L);
-        LOAD_NANOS.set(0L);
-        EVICTIONS.set(0L);
-        HIGH_WATER_REGIONS.set(REGIONS.size());
-    }
+      for (TreePlacerRegionIndex.RegionIndex var3 : REGIONS.values()) {
+         var0 += var3.estimatedBytes();
+      }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    private static RegionIndex load(Path path, FileSignature fileSignature, int n, int n2) {
-        Object object;
-        long l2 = System.nanoTime();
-        HashMap<Long, ByteArrayOutputStream> hashMap = new HashMap<Long, ByteArrayOutputStream>();
-        try {
-            object = Files.isRegularFile(path, new LinkOption[0]) ? Files.readAllBytes(path) : new byte[]{};
-            ByteBuffer byteBuffer = ByteBuffer.wrap((byte[])object).order(ByteOrder.BIG_ENDIAN);
-            while (byteBuffer.remaining() >= 28) {
-                int n3 = byteBuffer.position();
-                byteBuffer.getShort();
-                byteBuffer.getShort();
-                byteBuffer.getInt();
-                byteBuffer.getInt();
-                int n4 = byteBuffer.getInt();
-                int n5 = byteBuffer.getInt();
-                int n6 = byteBuffer.getInt();
-                int n7 = byteBuffer.getInt();
-                byte[] byArray = new byte[28];
-                System.arraycopy(object, n3, byArray, 0, 28);
-                for (int i = n4; i <= n6; ++i) {
-                    if (i >> 5 != n) continue;
-                    for (int j = n5; j <= n7; ++j) {
-                        if (j >> 5 != n2) continue;
-                        hashMap.computeIfAbsent(TreePlacerRegionIndex.chunkKey(i, j), l -> new ByteArrayOutputStream()).writeBytes(byArray);
-                    }
-                }
+      return var0;
+   }
+
+   public static void resetTelemetry() {
+      HITS.set(0L);
+      MISSES.set(0L);
+      LOAD_NANOS.set(0L);
+      EVICTIONS.set(0L);
+      HIGH_WATER_REGIONS.set(REGIONS.size());
+   }
+
+   private static TreePlacerRegionIndex.RegionIndex load(Path var0, TreePlacerRegionIndex.FileSignature var1, int var2, int var3) {
+      long var4 = System.nanoTime();
+      HashMap<Long, java.io.ByteArrayOutputStream> var6 = new HashMap<>();
+
+      try {
+         byte[] var7 = Files.isRegularFile(var0) ? Files.readAllBytes(var0) : new byte[0];
+         ByteBuffer var8 = ByteBuffer.wrap(var7).order(ByteOrder.BIG_ENDIAN);
+
+         while (var8.remaining() >= 28) {
+            int var9 = var8.position();
+            var8.getShort();
+            var8.getShort();
+            var8.getInt();
+            var8.getInt();
+            int var10 = var8.getInt();
+            int var11 = var8.getInt();
+            int var12 = var8.getInt();
+            int var13 = var8.getInt();
+            byte[] var14 = new byte[28];
+            System.arraycopy(var7, var9, var14, 0, 28);
+
+            for (int var15 = var10; var15 <= var12; var15++) {
+               if (var15 >> 5 == var2) {
+                  for (int var16 = var11; var16 <= var13; var16++) {
+                     if (var16 >> 5 == var3) {
+                        var6.computeIfAbsent(chunkKey(var15, var16), var0x -> new ByteArrayOutputStream()).writeBytes(var14);
+                     }
+                  }
+               }
             }
-        }
-        catch (Exception exception) {
-            System.err.println("[PlainCraft Chunky AutoGen] Failed to load TreePlacer region " + String.valueOf(path) + ": " + String.valueOf(exception));
-        }
-        finally {
-            LOAD_NANOS.addAndGet(System.nanoTime() - l2);
-        }
-        object = new HashMap(hashMap.size());
-        for (Map.Entry entry : hashMap.entrySet()) {
-            ((HashMap)object).put((Long)entry.getKey(), ((ByteArrayOutputStream)entry.getValue()).toByteArray());
-        }
-        return new RegionIndex(fileSignature, Map.copyOf(object));
-    }
+         }
+      } catch (Exception var20) {
+         System.err.println("[PlainCraft Chunky AutoGen] Failed to load TreePlacer region " + var0 + ": " + var20);
+      } finally {
+         LOAD_NANOS.addAndGet(System.nanoTime() - var4);
+      }
 
-    private static FileSignature signature(Path path) {
-        try {
-            if (!Files.isRegularFile(path, new LinkOption[0])) {
-                return FileSignature.EMPTY;
+      HashMap var22 = new HashMap(var6.size());
+
+      for (Entry var24 : (Iterable<Entry>)(Object)var6.entrySet()) {
+         var22.put((Long)var24.getKey(), ((ByteArrayOutputStream)var24.getValue()).toByteArray());
+      }
+
+      return new TreePlacerRegionIndex.RegionIndex(var1, Map.copyOf(var22));
+   }
+
+   private static TreePlacerRegionIndex.FileSignature signature(Path var0) {
+      try {
+         if (!Files.isRegularFile(var0)) {
+            return TreePlacerRegionIndex.FileSignature.EMPTY;
+         } else {
+            FileTime var1 = Files.getLastModifiedTime(var0);
+            return new TreePlacerRegionIndex.FileSignature(Files.size(var0), var1.toMillis());
+         }
+      } catch (Exception var2) {
+         return TreePlacerRegionIndex.FileSignature.EMPTY;
+      }
+   }
+
+   private static void trim() {
+      while (REGIONS.size() > 128) {
+         Entry var0 = null;
+
+         for (Entry var2 : REGIONS.entrySet()) {
+            if (var0 == null
+               || ((TreePlacerRegionIndex.RegionIndex)var2.getValue()).lastAccessNanos < ((TreePlacerRegionIndex.RegionIndex)var0.getValue()).lastAccessNanos) {
+               var0 = var2;
             }
-            FileTime fileTime = Files.getLastModifiedTime(path, new LinkOption[0]);
-            return new FileSignature(Files.size(path), fileTime.toMillis());
-        }
-        catch (Exception exception) {
-            return FileSignature.EMPTY;
-        }
-    }
+         }
 
-    private static void trim() {
-        while (REGIONS.size() > 128) {
-            Map.Entry<String, RegionIndex> entry = null;
-            for (Map.Entry<String, RegionIndex> entry2 : REGIONS.entrySet()) {
-                if (entry != null && entry2.getValue().lastAccessNanos >= entry.getValue().lastAccessNanos) continue;
-                entry = entry2;
+         if (var0 == null || !REGIONS.remove(var0.getKey(), var0.getValue())) {
+            return;
+         }
+
+         EVICTIONS.incrementAndGet();
+      }
+   }
+
+   private static void recordHighWater() {
+      HIGH_WATER_REGIONS.accumulateAndGet(REGIONS.size(), Math::max);
+   }
+
+   private static long chunkKey(int var0, int var1) {
+      return (long)var0 << 32 ^ (long)var1 & 4294967295L;
+   }
+
+   private static TreePlacerRegionIndex.Reflection reflection() throws ReflectiveOperationException {
+      TreePlacerRegionIndex.Reflection var0 = reflection;
+      if (var0 != null) {
+         return var0;
+      } else {
+         synchronized (TreePlacerRegionIndex.class) {
+            var0 = reflection;
+            if (var0 == null) {
+               var0 = new TreePlacerRegionIndex.Reflection();
+               reflection = var0;
             }
-            if (entry == null || !REGIONS.remove(entry.getKey(), entry.getValue())) {
-                return;
-            }
-            EVICTIONS.incrementAndGet();
-        }
-    }
 
-    private static void recordHighWater() {
-        HIGH_WATER_REGIONS.accumulateAndGet(REGIONS.size(), Math::max);
-    }
+            return var0;
+         }
+      }
+   }
 
-    private static long chunkKey(int n, int n2) {
-        return (long)n << 32 ^ (long)n2 & 0xFFFFFFFFL;
-    }
+   private static record FileSignature(long size, long modifiedMillis) {
+      private static final TreePlacerRegionIndex.FileSignature EMPTY = new TreePlacerRegionIndex.FileSignature(0L, 0L);
+   }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    private static Reflection reflection() throws ReflectiveOperationException {
-        Reflection reflection = TreePlacerRegionIndex.reflection;
-        if (reflection != null) {
-            return reflection;
-        }
-        Class<TreePlacerRegionIndex> clazz = TreePlacerRegionIndex.class;
-        synchronized (TreePlacerRegionIndex.class) {
-            reflection = TreePlacerRegionIndex.reflection;
-            if (reflection == null) {
-                TreePlacerRegionIndex.reflection = reflection = new Reflection();
-            }
-            // ** MonitorExit[var1_1] (shouldn't be in output)
-            return reflection;
-        }
-    }
+   private static final class Reflection {
+      private final Field chunkX;
+      private final Field chunkZ;
+      private final Field worldPath;
 
-    private static final class Reflection {
-        private final Field chunkX;
-        private final Field chunkZ;
-        private final Field worldPath;
+      private Reflection() throws ReflectiveOperationException {
+         Class var1 = Class.forName("net.minecraft.class_1923");
+         this.chunkX = var1.getDeclaredField("field_9181");
+         this.chunkZ = var1.getDeclaredField("field_9180");
+         this.chunkX.setAccessible(true);
+         this.chunkZ.setAccessible(true);
+         Class var2 = Class.forName("tannyjung.tanshugetrees_core.Core");
+         this.worldPath = var2.getDeclaredField("path_world_mod");
+         this.worldPath.setAccessible(true);
+      }
 
-        private Reflection() throws ReflectiveOperationException {
-            Class<?> clazz = Class.forName("net.minecraft.class_1923");
-            this.chunkX = clazz.getDeclaredField("field_9181");
-            this.chunkZ = clazz.getDeclaredField("field_9180");
-            this.chunkX.setAccessible(true);
-            this.chunkZ.setAccessible(true);
-            Class<?> clazz2 = Class.forName("tannyjung.tanshugetrees_core.Core");
-            this.worldPath = clazz2.getDeclaredField("path_world_mod");
-            this.worldPath.setAccessible(true);
-        }
+      private String worldPath() throws IllegalAccessException {
+         return String.valueOf(this.worldPath.get(null));
+      }
+   }
 
-        private String worldPath() throws IllegalAccessException {
-            return String.valueOf(this.worldPath.get(null));
-        }
-    }
+   private static final class RegionIndex {
+      private final TreePlacerRegionIndex.FileSignature signature;
+      private final Map<Long, byte[]> chunks;
+      private volatile long lastAccessNanos = System.nanoTime();
 
-    private record FileSignature(long size, long modifiedMillis) {
-        private static final FileSignature EMPTY = new FileSignature(0L, 0L);
-    }
+      private RegionIndex(TreePlacerRegionIndex.FileSignature var1, Map<Long, byte[]> var2) {
+         this.signature = var1;
+         this.chunks = var2;
+      }
 
-    private static final class RegionIndex {
-        private final FileSignature signature;
-        private final Map<Long, byte[]> chunks;
-        private volatile long lastAccessNanos = System.nanoTime();
+      private ByteBuffer buffer(int var1, int var2) {
+         this.lastAccessNanos = System.nanoTime();
+         byte[] var3 = this.chunks.get(TreePlacerRegionIndex.chunkKey(var1, var2));
+         return var3 == null ? ByteBuffer.allocate(0) : ByteBuffer.wrap(var3).order(ByteOrder.BIG_ENDIAN);
+      }
 
-        private RegionIndex(FileSignature fileSignature, Map<Long, byte[]> map) {
-            this.signature = fileSignature;
-            this.chunks = map;
-        }
+      private long estimatedBytes() {
+         long var1 = 0L;
 
-        private ByteBuffer buffer(int n, int n2) {
-            this.lastAccessNanos = System.nanoTime();
-            byte[] byArray = this.chunks.get(TreePlacerRegionIndex.chunkKey(n, n2));
-            return byArray == null ? ByteBuffer.allocate(0) : ByteBuffer.wrap(byArray).order(ByteOrder.BIG_ENDIAN);
-        }
+         for (byte[] var4 : this.chunks.values()) {
+            var1 += 48L + (long)var4.length;
+         }
 
-        private long estimatedBytes() {
-            long l = 0L;
-            for (byte[] byArray : this.chunks.values()) {
-                l += 48L + (long)byArray.length;
-            }
-            return l;
-        }
-    }
+         return var1;
+      }
+   }
 }
-

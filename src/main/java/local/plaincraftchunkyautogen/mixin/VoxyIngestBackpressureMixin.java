@@ -1,18 +1,3 @@
-/*
- * Decompiled with CFR 0.152.
- * 
- * Could not load the following classes:
- *  org.spongepowered.asm.mixin.Mixin
- *  org.spongepowered.asm.mixin.Pseudo
- *  org.spongepowered.asm.mixin.Shadow
- *  org.spongepowered.asm.mixin.gen.Invoker
- *  org.spongepowered.asm.mixin.injection.At
- *  org.spongepowered.asm.mixin.injection.Coerce
- *  org.spongepowered.asm.mixin.injection.Inject
- *  org.spongepowered.asm.mixin.injection.Redirect
- *  org.spongepowered.asm.mixin.injection.callback.CallbackInfo
- *  org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable
- */
 package local.plaincraftchunkyautogen.mixin;
 
 import local.plaincraftchunkyautogen.VoxyChunkyBackpressure;
@@ -29,47 +14,93 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Pseudo
-@Mixin(targets={"me.cortex.voxy.common.world.service.VoxelIngestService"}, remap=false)
+@Mixin(
+   targets = {"me.cortex.voxy.common.world.service.VoxelIngestService"},
+   remap = false
+)
 public abstract class VoxyIngestBackpressureMixin {
-    @Shadow(remap=false)
-    public abstract int getTaskCount();
+   @Shadow(
+      remap = false
+   )
+   public abstract int getTaskCount();
 
-    @Invoker(value="processJob", remap=false)
-    protected abstract void plaincraft$invokeProcessJob();
+   @Invoker(
+      value = "processJob",
+      remap = false
+   )
+   protected abstract void plaincraft$invokeProcessJob();
 
-    @Inject(method={"enqueueIngest"}, at={@At(value="HEAD")}, remap=false, require=0)
-    private void plaincraft$applyChunkyBackpressure(CallbackInfoReturnable<Boolean> callbackInfoReturnable) {
-        VoxyChunkyBackpressure.beforeChunkyIngest(this::getTaskCount);
-    }
+   @Inject(
+      method = {"enqueueIngest"},
+      at = {@At("HEAD")},
+      remap = false,
+      require = 0
+   )
+   private void plaincraft$applyChunkyBackpressure(CallbackInfoReturnable<Boolean> var1) {
+      VoxyChunkyBackpressure.beforeChunkyIngest(this::getTaskCount);
+   }
 
-    @Inject(method={"enqueueIngest"}, at={@At(value="RETURN")}, remap=false, require=0)
-    private void plaincraft$releaseChunkyAdmission(CallbackInfoReturnable<Boolean> callbackInfoReturnable) {
-        VoxyChunkyBackpressure.afterChunkyIngest();
-    }
+   @Inject(
+      method = {"enqueueIngest"},
+      at = {@At("RETURN")},
+      remap = false,
+      require = 0
+   )
+   private void plaincraft$releaseChunkyAdmission(CallbackInfoReturnable<Boolean> var1) {
+      VoxyChunkyBackpressure.afterChunkyIngest();
+   }
 
-    @Redirect(method={"enqueueIngest", "rawIngest0"}, at=@At(value="INVOKE", target="Lme/cortex/voxy/common/thread/Service;execute()V"), remap=false, require=0)
-    private void plaincraft$batchIngestDispatch(@Coerce Object object) {
-        VoxyIngestBatchScheduler.submit(this, object);
-    }
+   @Redirect(
+      method = {"enqueueIngest", "rawIngest0"},
+      at = @At(
+         value = "INVOKE",
+         target = "Lme/cortex/voxy/common/thread/Service;execute()V"
+      ),
+      remap = false,
+      require = 0
+   )
+   private void plaincraft$batchIngestDispatch(@Coerce Object var1) {
+      VoxyIngestBatchScheduler.submit(this, var1);
+   }
 
-    @Inject(method={"getTaskCount"}, at={@At(value="RETURN")}, cancellable=true, remap=false, require=0)
-    private void plaincraft$includePendingIngestDispatches(CallbackInfoReturnable<Integer> callbackInfoReturnable) {
-        callbackInfoReturnable.setReturnValue((Object)(callbackInfoReturnable.getReturnValueI() + VoxyIngestBatchScheduler.pending(this)));
-    }
+   @Inject(
+      method = {"getTaskCount"},
+      at = {@At("RETURN")},
+      cancellable = true,
+      remap = false,
+      require = 0
+   )
+   private void plaincraft$includePendingIngestDispatches(CallbackInfoReturnable<Integer> var1) {
+      var1.setReturnValue(var1.getReturnValueI() + VoxyIngestBatchScheduler.pending(this));
+   }
 
-    @Inject(method={"processJob"}, at={@At(value="HEAD")}, remap=false, require=0)
-    private void plaincraft$timeIngestJob(CallbackInfo callbackInfo) {
-        VoxyIngestBatchScheduler.processStarted();
-    }
+   @Inject(
+      method = {"processJob"},
+      at = {@At("HEAD")},
+      remap = false,
+      require = 0
+   )
+   private void plaincraft$timeIngestJob(CallbackInfo var1) {
+      VoxyIngestBatchScheduler.processStarted();
+   }
 
-    @Inject(method={"processJob"}, at={@At(value="RETURN")}, remap=false, require=0)
-    private void plaincraft$finishIngestJob(CallbackInfo callbackInfo) {
-        VoxyIngestBatchScheduler.processFinished(this, this::plaincraft$invokeProcessJob);
-    }
+   @Inject(
+      method = {"processJob"},
+      at = {@At("RETURN")},
+      remap = false,
+      require = 0
+   )
+   private void plaincraft$finishIngestJob(CallbackInfo var1) {
+      VoxyIngestBatchScheduler.processFinished(this, this::plaincraft$invokeProcessJob);
+   }
 
-    @Inject(method={"shutdown"}, at={@At(value="HEAD")}, remap=false, require=0)
-    private void plaincraft$flushPendingIngestDispatches(CallbackInfo callbackInfo) {
-        VoxyIngestBatchScheduler.flushOwner(this);
-    }
+   @Inject(
+      method = {"shutdown"},
+      at = {@At("HEAD")},
+      remap = false,
+      require = 0
+   )
+   private void plaincraft$flushPendingIngestDispatches(CallbackInfo var1) {
+      VoxyIngestBatchScheduler.flushOwner(this);
+   }
 }
-

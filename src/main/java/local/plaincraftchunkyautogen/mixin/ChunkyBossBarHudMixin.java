@@ -1,13 +1,3 @@
-/*
- * Decompiled with CFR 0.152.
- * 
- * Could not load the following classes:
- *  net.minecraft.client.gui.components.BossHealthOverlay
- *  net.minecraft.client.gui.components.LerpingBossEvent
- *  org.spongepowered.asm.mixin.Mixin
- *  org.spongepowered.asm.mixin.injection.At
- *  org.spongepowered.asm.mixin.injection.Redirect
- */
 package local.plaincraftchunkyautogen.mixin;
 
 import java.util.ArrayList;
@@ -21,21 +11,30 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
-@Mixin(value={BossHealthOverlay.class})
+@Mixin({BossHealthOverlay.class})
 public abstract class ChunkyBossBarHudMixin {
-    @Redirect(method={"method_1796"}, at=@At(value="INVOKE", target="Ljava/util/Map;values()Ljava/util/Collection;"))
-    private Collection<LerpingBossEvent> plaincraft$filterChunkyBossBars(Map<?, LerpingBossEvent> map) {
-        Collection<LerpingBossEvent> collection = map.values();
-        PlainCraftChunkyProgress.updateFromBossBars(collection);
-        if (PlainCraftChunkyBossBarConfig.shouldRenderChunkyBossBars()) {
-            return collection;
-        }
-        ArrayList<LerpingBossEvent> arrayList = new ArrayList<LerpingBossEvent>(collection.size());
-        for (LerpingBossEvent lerpingBossEvent : collection) {
-            if (PlainCraftChunkyBossBarConfig.isChunkyBossBar(lerpingBossEvent)) continue;
-            arrayList.add(lerpingBossEvent);
-        }
-        return arrayList;
-    }
-}
+   @Redirect(
+      method = {"method_1796"},
+      at = @At(
+         value = "INVOKE",
+         target = "Ljava/util/Map;values()Ljava/util/Collection;"
+      )
+   )
+   private Collection<LerpingBossEvent> plaincraft$filterChunkyBossBars(Map<?, LerpingBossEvent> var1) {
+      Collection var2 = var1.values();
+      PlainCraftChunkyProgress.updateFromBossBars(var2);
+      if (PlainCraftChunkyBossBarConfig.shouldRenderChunkyBossBars()) {
+         return var2;
+      } else {
+         ArrayList var3 = new ArrayList(var2.size());
 
+         for (LerpingBossEvent var5 : (Iterable<LerpingBossEvent>)(Object)var2) {
+            if (!PlainCraftChunkyBossBarConfig.isChunkyBossBar(var5)) {
+               var3.add(var5);
+            }
+         }
+
+         return var3;
+      }
+   }
+}

@@ -1,79 +1,70 @@
-/*
- * Decompiled with CFR 0.152.
- */
 package local.plaincraftchunkyautogen;
 
 import com.sun.management.OperatingSystemMXBean;
 import java.lang.management.ManagementFactory;
 
 public final class SystemPressureMonitor {
-    private static final OperatingSystemMXBean OS = SystemPressureMonitor.operatingSystemBean();
-    private static volatile long lastCpuSampleNanos;
-    private static volatile double cpuLoad;
-    private static volatile double hugeTreeDiskLatencyNanos;
-    private static volatile double voxySaveLatencyNanos;
-    private static volatile double voxyIngestLatencyNanos;
+   private static final OperatingSystemMXBean OS = operatingSystemBean();
+   private static volatile long lastCpuSampleNanos;
+   private static volatile double cpuLoad;
+   private static volatile double hugeTreeDiskLatencyNanos;
+   private static volatile double voxySaveLatencyNanos;
+   private static volatile double voxyIngestLatencyNanos;
 
-    private SystemPressureMonitor() {
-    }
+   private SystemPressureMonitor() {
+   }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     * Enabled force condition propagation
-     * Lifted jumps to return sites
-     */
-    public static double cpuLoad() {
-        long l = System.nanoTime();
-        if (l - lastCpuSampleNanos < 500000000L) return cpuLoad;
-        Class<SystemPressureMonitor> clazz = SystemPressureMonitor.class;
-        synchronized (SystemPressureMonitor.class) {
-            double d;
-            if (l - lastCpuSampleNanos < 500000000L) return cpuLoad;
-            double d2 = d = OS == null ? -1.0 : OS.getCpuLoad();
-            if (d >= 0.0) {
-                cpuLoad = cpuLoad == 0.0 ? d : cpuLoad + 0.25 * (d - cpuLoad);
+   public static double cpuLoad() {
+      long var0 = System.nanoTime();
+      if (var0 - lastCpuSampleNanos >= 500000000L) {
+         synchronized (SystemPressureMonitor.class) {
+            if (var0 - lastCpuSampleNanos >= 500000000L) {
+               double var3 = OS == null ? -1.0 : OS.getCpuLoad();
+               if (var3 >= 0.0) {
+                  cpuLoad = cpuLoad == 0.0 ? var3 : cpuLoad + 0.25 * (var3 - cpuLoad);
+               }
+
+               lastCpuSampleNanos = var0;
             }
-            lastCpuSampleNanos = l;
-            // ** MonitorExit[var2_1] (shouldn't be in output)
-            return cpuLoad;
-        }
-    }
+         }
+      }
 
-    public static void recordHugeTreeDiskLatency(long l) {
-        hugeTreeDiskLatencyNanos = SystemPressureMonitor.ewma(hugeTreeDiskLatencyNanos, l, 0.2);
-    }
+      return cpuLoad;
+   }
 
-    public static double hugeTreeDiskLatencyMillis() {
-        return hugeTreeDiskLatencyNanos / 1000000.0;
-    }
+   public static void recordHugeTreeDiskLatency(long var0) {
+      hugeTreeDiskLatencyNanos = ewma(hugeTreeDiskLatencyNanos, var0, 0.2);
+   }
 
-    public static void recordVoxySaveLatency(long l) {
-        voxySaveLatencyNanos = SystemPressureMonitor.ewma(voxySaveLatencyNanos, l, 0.12);
-    }
+   public static double hugeTreeDiskLatencyMillis() {
+      return hugeTreeDiskLatencyNanos / 1000000.0;
+   }
 
-    public static double voxySaveLatencyMillis() {
-        return voxySaveLatencyNanos / 1000000.0;
-    }
+   public static void recordVoxySaveLatency(long var0) {
+      voxySaveLatencyNanos = ewma(voxySaveLatencyNanos, var0, 0.12);
+   }
 
-    public static void recordVoxyIngestLatency(long l) {
-        voxyIngestLatencyNanos = SystemPressureMonitor.ewma(voxyIngestLatencyNanos, l, 0.12);
-    }
+   public static double voxySaveLatencyMillis() {
+      return voxySaveLatencyNanos / 1000000.0;
+   }
 
-    public static double voxyIngestLatencyMillis() {
-        return voxyIngestLatencyNanos / 1000000.0;
-    }
+   public static void recordVoxyIngestLatency(long var0) {
+      voxyIngestLatencyNanos = ewma(voxyIngestLatencyNanos, var0, 0.12);
+   }
 
-    private static double ewma(double d, long l, double d2) {
-        if (l <= 0L) {
-            return d;
-        }
-        return d == 0.0 ? (double)l : d + d2 * ((double)l - d);
-    }
+   public static double voxyIngestLatencyMillis() {
+      return voxyIngestLatencyNanos / 1000000.0;
+   }
 
-    private static OperatingSystemMXBean operatingSystemBean() {
-        OperatingSystemMXBean operatingSystemMXBean;
-        java.lang.management.OperatingSystemMXBean operatingSystemMXBean2 = ManagementFactory.getOperatingSystemMXBean();
-        return operatingSystemMXBean2 instanceof OperatingSystemMXBean ? (operatingSystemMXBean = (OperatingSystemMXBean)operatingSystemMXBean2) : null;
-    }
+   private static double ewma(double var0, long var2, double var4) {
+      if (var2 <= 0L) {
+         return var0;
+      } else {
+         return var0 == 0.0 ? (double)var2 : var0 + var4 * ((double)var2 - var0);
+      }
+   }
+
+   private static OperatingSystemMXBean operatingSystemBean() {
+      return ManagementFactory.getOperatingSystemMXBean() instanceof OperatingSystemMXBean var1 ? var1 : null;
+   }
 }
-

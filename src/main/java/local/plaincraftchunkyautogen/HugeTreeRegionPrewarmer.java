@@ -1,6 +1,3 @@
-/*
- * Decompiled with CFR 0.152.
- */
 package local.plaincraftchunkyautogen;
 
 import java.nio.file.Path;
@@ -9,124 +6,119 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.ThreadPoolExecutor.AbortPolicy;
 import java.util.concurrent.atomic.AtomicLong;
-import local.plaincraftchunkyautogen.DetailedDetectionStateIndex;
-import local.plaincraftchunkyautogen.HugeTreeRegionCoordinator;
-import local.plaincraftchunkyautogen.TreePlacerRegionIndex;
 
 public final class HugeTreeRegionPrewarmer {
-    private static final int MAXIMUM_QUEUE = 64;
-    private static final Set<String> OBSERVED = ConcurrentHashMap.newKeySet();
-    private static final Set<String> COMPLETED_REGIONS = ConcurrentHashMap.newKeySet();
-    private static final AtomicLong SCHEDULED = new AtomicLong();
-    private static final AtomicLong COMPLETED = new AtomicLong();
-    private static final AtomicLong PREWARM_NANOS = new AtomicLong();
-    private static final ThreadPoolExecutor EXECUTOR = new ThreadPoolExecutor(1, 1, 30L, TimeUnit.SECONDS, new ArrayBlockingQueue<Runnable>(64), runnable -> {
-        Thread thread = new Thread(runnable, "PlainCraft Huge Trees region prewarmer");
-        thread.setDaemon(true);
-        thread.setPriority(4);
-        return thread;
-    }, new ThreadPoolExecutor.AbortPolicy());
+   private static final int MAXIMUM_QUEUE = 64;
+   private static final Set<String> OBSERVED = ConcurrentHashMap.newKeySet();
+   private static final Set<String> COMPLETED_REGIONS = ConcurrentHashMap.newKeySet();
+   private static final AtomicLong SCHEDULED = new AtomicLong();
+   private static final AtomicLong COMPLETED = new AtomicLong();
+   private static final AtomicLong PREWARM_NANOS = new AtomicLong();
+   private static final ThreadPoolExecutor EXECUTOR = new ThreadPoolExecutor(1, 1, 30L, TimeUnit.SECONDS, new ArrayBlockingQueue<>(64), var0 -> {
+      Thread var1 = new Thread(var0, "PlainCraft Huge Trees region prewarmer");
+      var1.setDaemon(true);
+      var1.setPriority(4);
+      return var1;
+   }, new AbortPolicy());
 
-    private HugeTreeRegionPrewarmer() {
-    }
+   private HugeTreeRegionPrewarmer() {
+   }
 
-    public static void observe(String string, String string2, int n, int n2) {
-        int n3 = n >> 5;
-        int n4 = n2 >> 5;
-        for (int i = -1; i <= 1; ++i) {
-            for (int j = -1; j <= 1; ++j) {
-                HugeTreeRegionPrewarmer.schedule(string, string2, n3 + i, n4 + j);
-            }
-        }
-    }
+   public static void observe(String var0, String var1, int var2, int var3) {
+      int var4 = var2 >> 5;
+      int var5 = var3 >> 5;
 
-    public static void observeChunkySubmission(Object object) {
-    }
+      for (int var6 = -1; var6 <= 1; var6++) {
+         for (int var7 = -1; var7 <= 1; var7++) {
+            schedule(var0, var1, var4 + var6, var5 + var7);
+         }
+      }
+   }
 
-    static void observeChunkySubmission(int n, int n2) {
-    }
+   public static void observeChunkySubmission(Object var0) {
+   }
 
-    public static void clear() {
-        OBSERVED.clear();
-        COMPLETED_REGIONS.clear();
-        EXECUTOR.getQueue().clear();
-    }
+   static void observeChunkySubmission(int var0, int var1) {
+   }
 
-    public static void resetTelemetry() {
-        SCHEDULED.set(0L);
-        COMPLETED.set(0L);
-        PREWARM_NANOS.set(0L);
-        COMPLETED_REGIONS.clear();
-    }
+   public static void clear() {
+      OBSERVED.clear();
+      COMPLETED_REGIONS.clear();
+      EXECUTOR.getQueue().clear();
+   }
 
-    public static long scheduled() {
-        return SCHEDULED.get();
-    }
+   public static void resetTelemetry() {
+      SCHEDULED.set(0L);
+      COMPLETED.set(0L);
+      PREWARM_NANOS.set(0L);
+      COMPLETED_REGIONS.clear();
+   }
 
-    public static long completed() {
-        return COMPLETED.get();
-    }
+   public static long scheduled() {
+      return SCHEDULED.get();
+   }
 
-    public static long prewarmNanos() {
-        return PREWARM_NANOS.get();
-    }
+   public static long completed() {
+      return COMPLETED.get();
+   }
 
-    public static int uniqueCompletedRegions() {
-        return COMPLETED_REGIONS.size();
-    }
+   public static long prewarmNanos() {
+      return PREWARM_NANOS.get();
+   }
 
-    public static void recordUse(String string, String string2, int n, int n2) {
-    }
+   public static int uniqueCompletedRegions() {
+      return COMPLETED_REGIONS.size();
+   }
 
-    static void awaitIdleForTest() throws InterruptedException {
-        long l = System.nanoTime() + 5000000000L;
-        while (!(EXECUTOR.getQueue().isEmpty() && EXECUTOR.getActiveCount() == 0 || System.nanoTime() >= l)) {
-            Thread.sleep(5L);
-        }
-    }
+   public static void recordUse(String var0, String var1, int var2, int var3) {
+   }
 
-    private static boolean schedule(String string, String string2, int n, int n2) {
-        String string3 = HugeTreeRegionPrewarmer.key(string, string2, n, n2);
-        if (!OBSERVED.add(string3)) {
-            return false;
-        }
-        try {
-            EXECUTOR.execute(() -> HugeTreeRegionPrewarmer.prewarm(string3, string, string2, n, n2));
+   static void awaitIdleForTest() throws InterruptedException {
+      long var0 = System.nanoTime() + 5000000000L;
+
+      while ((!EXECUTOR.getQueue().isEmpty() || EXECUTOR.getActiveCount() != 0) && System.nanoTime() < var0) {
+         Thread.sleep(5L);
+      }
+   }
+
+   private static boolean schedule(String var0, String var1, int var2, int var3) {
+      String var4 = key(var0, var1, var2, var3);
+      if (!OBSERVED.add(var4)) {
+         return false;
+      } else {
+         try {
+            EXECUTOR.execute(() -> prewarm(var4, var0, var1, var2, var3));
             SCHEDULED.incrementAndGet();
             return true;
-        }
-        catch (RuntimeException runtimeException) {
-            OBSERVED.remove(string3);
+         } catch (RuntimeException var6) {
+            OBSERVED.remove(var4);
             return false;
-        }
-    }
+         }
+      }
+   }
 
-    private static String key(String string, String string2, int n, int n2) {
-        return string + "|" + string2 + "|" + n + "," + n2;
-    }
+   private static String key(String var0, String var1, int var2, int var3) {
+      return var0 + "|" + var1 + "|" + var2 + "," + var3;
+   }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    private static void prewarm(String string, String string2, String string3, int n, int n2) {
-        long l = System.nanoTime();
-        try {
-            Path path = Path.of(string2, new String[0]);
-            HugeTreeRegionCoordinator.preloadRegion(path, string3, n, n2);
-            TreePlacerRegionIndex.prewarmRegion(path, string3, n, n2);
-            DetailedDetectionStateIndex.prewarmRegion(path, string3, n, n2);
-            if (COMPLETED_REGIONS.add(string)) {
-                COMPLETED.incrementAndGet();
-            }
-        }
-        catch (Throwable throwable) {
-            OBSERVED.remove(string);
-            System.err.println("[PlainCraft Chunky AutoGen] Huge Trees region prewarm deferred for " + string3 + " " + n + "," + n2 + ": " + String.valueOf(throwable));
-        }
-        finally {
-            PREWARM_NANOS.addAndGet(System.nanoTime() - l);
-        }
-    }
+   private static void prewarm(String var0, String var1, String var2, int var3, int var4) {
+      long var5 = System.nanoTime();
+
+      try {
+         Path var7 = Path.of(var1);
+         HugeTreeRegionCoordinator.preloadRegion(var7, var2, var3, var4);
+         TreePlacerRegionIndex.prewarmRegion(var7, var2, var3, var4);
+         DetailedDetectionStateIndex.prewarmRegion(var7, var2, var3, var4);
+         if (COMPLETED_REGIONS.add(var0)) {
+            COMPLETED.incrementAndGet();
+         }
+      } catch (Throwable var11) {
+         OBSERVED.remove(var0);
+         System.err.println("[PlainCraft Chunky AutoGen] Huge Trees region prewarm deferred for " + var2 + " " + var3 + "," + var4 + ": " + var11);
+      } finally {
+         PREWARM_NANOS.addAndGet(System.nanoTime() - var5);
+      }
+   }
 }
-

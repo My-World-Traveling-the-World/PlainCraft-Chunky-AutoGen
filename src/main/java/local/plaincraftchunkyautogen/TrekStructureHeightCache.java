@@ -1,17 +1,3 @@
-/*
- * Decompiled with CFR 0.152.
- * 
- * Could not load the following classes:
- *  it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap
- *  net.minecraft.core.Holder
- *  net.minecraft.resources.ResourceKey
- *  net.minecraft.resources.ResourceLocation
- *  net.minecraft.world.level.LevelHeightAccessor
- *  net.minecraft.world.level.chunk.ChunkGenerator
- *  net.minecraft.world.level.levelgen.Heightmap$Types
- *  net.minecraft.world.level.levelgen.RandomState
- *  net.minecraft.world.level.levelgen.structure.Structure
- */
 package local.plaincraftchunkyautogen;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -20,414 +6,479 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.concurrent.locks.LockSupport;
-import local.plaincraftchunkyautogen.DiagnosticLog;
 import net.minecraft.core.Holder;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.chunk.ChunkGenerator;
-import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.world.level.levelgen.Heightmap.Types;
 import net.minecraft.world.level.levelgen.structure.Structure;
 
 public final class TrekStructureHeightCache {
-    private static final int DRIPSTONE = 0;
-    private static final int LUSH = 1;
-    private static final int OAK = 2;
-    private static final int DEFAULT = 3;
-    private static final int VARIANT_COUNT = 4;
-    private static final int SEGMENT_COUNT = 16;
-    private static final int SEGMENT_MASK = 15;
-    private static final int MAX_ENTRIES_PER_SEGMENT = 4096;
-    private static final long SINGLE_FLIGHT_WAIT_NANOS = 25000000L;
-    private static final long SINGLE_FLIGHT_PARK_NANOS = 100000L;
-    private static final String[] VARIANT_NAMES = new String[]{"dripstone", "lush", "oak", "default"};
-    private static final Object CONTEXT_LOCK = new Object();
-    private static final ArrayList<ContextCache> CONTEXTS = new ArrayList();
-    private static final AtomicLong EPOCH = new AtomicLong();
-    private static final ThreadLocal<State> STATE = ThreadLocal.withInitial(State::new);
-    private static final LongAdder SCOPES = new LongAdder();
-    private static final LongAdder LOOKUPS = new LongAdder();
-    private static final LongAdder HITS = new LongAdder();
-    private static final LongAdder LOCAL_HITS = new LongAdder();
-    private static final LongAdder SHARED_HITS = new LongAdder();
-    private static final LongAdder WAIT_ATTEMPTS = new LongAdder();
-    private static final LongAdder WAIT_HITS = new LongAdder();
-    private static final LongAdder WAIT_NANOS = new LongAdder();
-    private static final LongAdder MISSES = new LongAdder();
-    private static final LongAdder COMPUTE_NANOS = new LongAdder();
-    private static final LongAdder CACHE_EVICTIONS = new LongAdder();
-    private static final LongAdder[] VARIANT_SCOPES = TrekStructureHeightCache.adders();
-    private static final LongAdder[] VARIANT_HITS = TrekStructureHeightCache.adders();
-    private static final LongAdder[] VARIANT_MISSES = TrekStructureHeightCache.adders();
+   private static final int DRIPSTONE = 0;
+   private static final int LUSH = 1;
+   private static final int OAK = 2;
+   private static final int DEFAULT = 3;
+   private static final int VARIANT_COUNT = 4;
+   private static final int SEGMENT_COUNT = 16;
+   private static final int SEGMENT_MASK = 15;
+   private static final int MAX_ENTRIES_PER_SEGMENT = 4096;
+   private static final long SINGLE_FLIGHT_WAIT_NANOS = 25000000L;
+   private static final long SINGLE_FLIGHT_PARK_NANOS = 100000L;
+   private static final String[] VARIANT_NAMES = new String[]{"dripstone", "lush", "oak", "default"};
+   private static final Object CONTEXT_LOCK = new Object();
+   private static final ArrayList<TrekStructureHeightCache.ContextCache> CONTEXTS = new ArrayList<>();
+   private static final AtomicLong EPOCH = new AtomicLong();
+   private static final ThreadLocal<TrekStructureHeightCache.State> STATE = ThreadLocal.withInitial(TrekStructureHeightCache.State::new);
+   private static final LongAdder SCOPES = new LongAdder();
+   private static final LongAdder LOOKUPS = new LongAdder();
+   private static final LongAdder HITS = new LongAdder();
+   private static final LongAdder LOCAL_HITS = new LongAdder();
+   private static final LongAdder SHARED_HITS = new LongAdder();
+   private static final LongAdder WAIT_ATTEMPTS = new LongAdder();
+   private static final LongAdder WAIT_HITS = new LongAdder();
+   private static final LongAdder WAIT_NANOS = new LongAdder();
+   private static final LongAdder MISSES = new LongAdder();
+   private static final LongAdder COMPUTE_NANOS = new LongAdder();
+   private static final LongAdder CACHE_EVICTIONS = new LongAdder();
+   private static final LongAdder[] VARIANT_SCOPES = adders();
+   private static final LongAdder[] VARIANT_HITS = adders();
+   private static final LongAdder[] VARIANT_MISSES = adders();
 
-    private TrekStructureHeightCache() {
-    }
+   private TrekStructureHeightCache() {
+   }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    public static void resetTelemetry() {
-        EPOCH.incrementAndGet();
-        Object object = CONTEXT_LOCK;
-        synchronized (object) {
-            CONTEXTS.clear();
-        }
-        SCOPES.reset();
-        LOOKUPS.reset();
-        HITS.reset();
-        LOCAL_HITS.reset();
-        SHARED_HITS.reset();
-        WAIT_ATTEMPTS.reset();
-        WAIT_HITS.reset();
-        WAIT_NANOS.reset();
-        MISSES.reset();
-        COMPUTE_NANOS.reset();
-        CACHE_EVICTIONS.reset();
-        TrekStructureHeightCache.reset(VARIANT_SCOPES);
-        TrekStructureHeightCache.reset(VARIANT_HITS);
-        TrekStructureHeightCache.reset(VARIANT_MISSES);
-    }
+   public static void resetTelemetry() {
+      EPOCH.incrementAndGet();
+      synchronized (CONTEXT_LOCK) {
+         CONTEXTS.clear();
+      }
 
-    public static void begin(Holder<Structure> holder) {
-        State state = TrekStructureHeightCache.state();
-        if (state.scopeDepth++ != 0) {
-            return;
-        }
-        state.variant = TrekStructureHeightCache.classify(holder);
-        state.pending = false;
-        state.pendingEntry = null;
-        if (state.variant >= 0) {
+      SCOPES.reset();
+      LOOKUPS.reset();
+      HITS.reset();
+      LOCAL_HITS.reset();
+      SHARED_HITS.reset();
+      WAIT_ATTEMPTS.reset();
+      WAIT_HITS.reset();
+      WAIT_NANOS.reset();
+      MISSES.reset();
+      COMPUTE_NANOS.reset();
+      CACHE_EVICTIONS.reset();
+      reset(VARIANT_SCOPES);
+      reset(VARIANT_HITS);
+      reset(VARIANT_MISSES);
+   }
+
+   public static void begin(Holder<Structure> var0) {
+      TrekStructureHeightCache.State var1 = state();
+      if (var1.scopeDepth++ == 0) {
+         var1.variant = classify(var0);
+         var1.pending = false;
+         var1.pendingEntry = null;
+         if (var1.variant >= 0) {
             SCOPES.increment();
-            VARIANT_SCOPES[state.variant].increment();
-        }
-    }
+            VARIANT_SCOPES[var1.variant].increment();
+         }
+      }
+   }
 
-    public static void end() {
-        State state = TrekStructureHeightCache.state();
-        if (state.scopeDepth <= 0) {
-            state.scopeDepth = 0;
-            state.variant = -1;
-            state.pending = false;
-            state.pendingEntry = null;
-            return;
-        }
-        if (--state.scopeDepth == 0) {
-            state.variant = -1;
-            state.pending = false;
-            state.pendingEntry = null;
-        }
-    }
+   public static void end() {
+      TrekStructureHeightCache.State var0 = state();
+      if (var0.scopeDepth <= 0) {
+         var0.scopeDepth = 0;
+         var0.variant = -1;
+         var0.pending = false;
+         var0.pendingEntry = null;
+      } else {
+         if (--var0.scopeDepth == 0) {
+            var0.variant = -1;
+            var0.pending = false;
+            var0.pendingEntry = null;
+         }
+      }
+   }
 
-    public static boolean lookup(ChunkGenerator chunkGenerator, int n, int n2, Heightmap.Types types, LevelHeightAccessor levelHeightAccessor, RandomState randomState) {
-        State state = TrekStructureHeightCache.state();
-        if (state.variant < 0) {
-            return false;
-        }
-        LOOKUPS.increment();
-        if (state.cached && state.generator == chunkGenerator && state.world == levelHeightAccessor && state.noiseConfig == randomState && state.heightmap == types && state.x == n && state.z == n2) {
-            state.pending = false;
-            state.pendingEntry = null;
-            TrekStructureHeightCache.recordHit(state.variant, LOCAL_HITS);
+   public static boolean lookup(ChunkGenerator var0, int var1, int var2, Types var3, LevelHeightAccessor var4, RandomState var5) {
+      TrekStructureHeightCache.State var6 = state();
+      if (var6.variant < 0) {
+         return false;
+      } else {
+         LOOKUPS.increment();
+         if (var6.cached
+            && var6.generator == var0
+            && var6.world == var4
+            && var6.noiseConfig == var5
+            && var6.heightmap == var3
+            && var6.x == var1
+            && var6.z == var2) {
+            var6.pending = false;
+            var6.pendingEntry = null;
+            recordHit(var6.variant, LOCAL_HITS);
             return true;
-        }
-        ContextCache contextCache = TrekStructureHeightCache.resolveContext(state, chunkGenerator, levelHeightAccessor, randomState, types);
-        long l = TrekStructureHeightCache.coordinateKey(n, n2);
-        Entry entry = contextCache.getOrCreate(l, Thread.currentThread());
-        if (entry.ready) {
-            TrekStructureHeightCache.acceptSharedHit(state, chunkGenerator, n, n2, types, levelHeightAccessor, randomState, contextCache, l, entry);
-            return true;
-        }
-        if (entry.owner != Thread.currentThread()) {
-            WAIT_ATTEMPTS.increment();
-            long l2 = System.nanoTime();
-            boolean bl = TrekStructureHeightCache.await(entry, 25000000L);
-            WAIT_NANOS.add(System.nanoTime() - l2);
-            if (bl) {
-                WAIT_HITS.increment();
-                TrekStructureHeightCache.acceptSharedHit(state, chunkGenerator, n, n2, types, levelHeightAccessor, randomState, contextCache, l, entry);
-                return true;
+         } else {
+            TrekStructureHeightCache.ContextCache var7 = resolveContext(var6, var0, var4, var5, var3);
+            long var8 = coordinateKey(var1, var2);
+            TrekStructureHeightCache.Entry var10 = var7.getOrCreate(var8, Thread.currentThread());
+            if (var10.ready) {
+               acceptSharedHit(var6, var0, var1, var2, var3, var4, var5, var7, var8, var10);
+               return true;
+            } else {
+               if (var10.owner != Thread.currentThread()) {
+                  WAIT_ATTEMPTS.increment();
+                  long var11 = System.nanoTime();
+                  boolean var13 = await(var10, 25000000L);
+                  WAIT_NANOS.add(System.nanoTime() - var11);
+                  if (var13) {
+                     WAIT_HITS.increment();
+                     acceptSharedHit(var6, var0, var1, var2, var3, var4, var5, var7, var8, var10);
+                     return true;
+                  }
+               }
+
+               bind(var6, var0, var1, var2, var3, var4, var5, var7, var8);
+               var6.cached = false;
+               var6.pending = true;
+               var6.pendingEntry = var10;
+               var6.startedNanos = System.nanoTime();
+               MISSES.increment();
+               VARIANT_MISSES[var6.variant].increment();
+               return false;
             }
-        }
-        TrekStructureHeightCache.bind(state, chunkGenerator, n, n2, types, levelHeightAccessor, randomState, contextCache, l);
-        state.cached = false;
-        state.pending = true;
-        state.pendingEntry = entry;
-        state.startedNanos = System.nanoTime();
-        MISSES.increment();
-        VARIANT_MISSES[state.variant].increment();
-        return false;
-    }
+         }
+      }
+   }
 
-    public static int cachedValue() {
-        return TrekStructureHeightCache.state().value;
-    }
+   public static int cachedValue() {
+      return state().value;
+   }
 
-    public static void store(ChunkGenerator chunkGenerator, int n, int n2, Heightmap.Types types, LevelHeightAccessor levelHeightAccessor, RandomState randomState, int n3) {
-        State state = TrekStructureHeightCache.state();
-        if (!state.pending || state.generator != chunkGenerator || state.world != levelHeightAccessor || state.noiseConfig != randomState || state.heightmap != types || state.x != n || state.z != n2) {
-            return;
-        }
-        state.value = n3;
-        state.cached = true;
-        state.pending = false;
-        Entry entry = state.pendingEntry;
-        state.pendingEntry = null;
-        if (entry != null) {
-            entry.complete(n3);
-        }
-        COMPUTE_NANOS.add(System.nanoTime() - state.startedNanos);
-    }
+   public static void store(ChunkGenerator var0, int var1, int var2, Types var3, LevelHeightAccessor var4, RandomState var5, int var6) {
+      TrekStructureHeightCache.State var7 = state();
+      if (var7.pending
+         && var7.generator == var0
+         && var7.world == var4
+         && var7.noiseConfig == var5
+         && var7.heightmap == var3
+         && var7.x == var1
+         && var7.z == var2) {
+         var7.value = var6;
+         var7.cached = true;
+         var7.pending = false;
+         TrekStructureHeightCache.Entry var8 = var7.pendingEntry;
+         var7.pendingEntry = null;
+         if (var8 != null) {
+            var8.complete(var6);
+         }
 
-    public static void logTelemetry() {
-        long l = LOOKUPS.sum();
-        long l2 = HITS.sum();
-        long l3 = MISSES.sum();
-        long l4 = COMPUTE_NANOS.sum();
-        double d = l3 == 0L ? 0.0 : (double)l4 / (double)l3;
-        DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Trek structure height cache: scopes=%d, lookups=%d, hits=%d, misses=%d, hit=%.2f%%, local=%d, shared=%d, waits=%d/%d/%.1fms, entries=%d, evicted=%d, computed=%.1fms, estimatedSaved=%.1fms, variants=%s.%n", SCOPES.sum(), l, l2, l3, l == 0L ? 0.0 : (double)l2 * 100.0 / (double)l, LOCAL_HITS.sum(), SHARED_HITS.sum(), WAIT_HITS.sum(), WAIT_ATTEMPTS.sum(), (double)WAIT_NANOS.sum() / 1000000.0, TrekStructureHeightCache.cachedEntries(), CACHE_EVICTIONS.sum(), (double)l4 / 1000000.0, d * (double)l2 / 1000000.0, TrekStructureHeightCache.variantSummary());
-    }
+         COMPUTE_NANOS.add(System.nanoTime() - var7.startedNanos);
+      }
+   }
 
-    private static State state() {
-        State state = STATE.get();
-        long l = EPOCH.get();
-        if (state.epoch != l) {
-            state.reset(l);
-        }
-        return state;
-    }
+   public static void logTelemetry() {
+      long var0 = LOOKUPS.sum();
+      long var2 = HITS.sum();
+      long var4 = MISSES.sum();
+      long var6 = COMPUTE_NANOS.sum();
+      double var8 = var4 == 0L ? 0.0 : (double)var6 / (double)var4;
+      DiagnosticLog.infof(
+         "[PlainCraft Chunky AutoGen] Trek structure height cache: scopes=%d, lookups=%d, hits=%d, misses=%d, hit=%.2f%%, local=%d, shared=%d, waits=%d/%d/%.1fms, entries=%d, evicted=%d, computed=%.1fms, estimatedSaved=%.1fms, variants=%s.%n",
+         SCOPES.sum(),
+         var0,
+         var2,
+         var4,
+         var0 == 0L ? 0.0 : (double)var2 * 100.0 / (double)var0,
+         LOCAL_HITS.sum(),
+         SHARED_HITS.sum(),
+         WAIT_HITS.sum(),
+         WAIT_ATTEMPTS.sum(),
+         (double)WAIT_NANOS.sum() / 1000000.0,
+         cachedEntries(),
+         CACHE_EVICTIONS.sum(),
+         (double)var6 / 1000000.0,
+         var8 * (double)var2 / 1000000.0,
+         variantSummary()
+      );
+   }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    private static ContextCache resolveContext(State state, ChunkGenerator chunkGenerator, LevelHeightAccessor levelHeightAccessor, RandomState randomState, Heightmap.Types types) {
-        ContextCache contextCache = state.context;
-        if (contextCache != null && contextCache.matches(chunkGenerator, levelHeightAccessor, randomState, types)) {
-            return contextCache;
-        }
-        Object object = CONTEXT_LOCK;
-        synchronized (object) {
-            for (ContextCache contextCache2 : CONTEXTS) {
-                if (!contextCache2.matches(chunkGenerator, levelHeightAccessor, randomState, types)) continue;
-                state.context = contextCache2;
-                return contextCache2;
+   private static TrekStructureHeightCache.State state() {
+      TrekStructureHeightCache.State var0 = STATE.get();
+      long var1 = EPOCH.get();
+      if (var0.epoch != var1) {
+         var0.reset(var1);
+      }
+
+      return var0;
+   }
+
+   private static TrekStructureHeightCache.ContextCache resolveContext(
+      TrekStructureHeightCache.State var0, ChunkGenerator var1, LevelHeightAccessor var2, RandomState var3, Types var4
+   ) {
+      TrekStructureHeightCache.ContextCache var5 = var0.context;
+      if (var5 != null && var5.matches(var1, var2, var3, var4)) {
+         return var5;
+      } else {
+         synchronized (CONTEXT_LOCK) {
+            for (TrekStructureHeightCache.ContextCache var8 : CONTEXTS) {
+               if (var8.matches(var1, var2, var3, var4)) {
+                  var0.context = var8;
+                  return var8;
+               }
             }
-            ContextCache contextCache3 = new ContextCache(chunkGenerator, levelHeightAccessor, randomState, types);
-            CONTEXTS.add(contextCache3);
-            state.context = contextCache3;
-            return contextCache3;
-        }
-    }
 
-    private static void acceptSharedHit(State state, ChunkGenerator chunkGenerator, int n, int n2, Heightmap.Types types, LevelHeightAccessor levelHeightAccessor, RandomState randomState, ContextCache contextCache, long l, Entry entry) {
-        TrekStructureHeightCache.bind(state, chunkGenerator, n, n2, types, levelHeightAccessor, randomState, contextCache, l);
-        state.value = entry.value;
-        state.cached = true;
-        state.pending = false;
-        state.pendingEntry = null;
-        TrekStructureHeightCache.recordHit(state.variant, SHARED_HITS);
-    }
+            TrekStructureHeightCache.ContextCache var11 = new TrekStructureHeightCache.ContextCache(var1, var2, var3, var4);
+            CONTEXTS.add(var11);
+            var0.context = var11;
+            return var11;
+         }
+      }
+   }
 
-    private static void bind(State state, ChunkGenerator chunkGenerator, int n, int n2, Heightmap.Types types, LevelHeightAccessor levelHeightAccessor, RandomState randomState, ContextCache contextCache, long l) {
-        state.generator = chunkGenerator;
-        state.world = levelHeightAccessor;
-        state.noiseConfig = randomState;
-        state.heightmap = types;
-        state.context = contextCache;
-        state.coordinate = l;
-        state.x = n;
-        state.z = n2;
-    }
+   private static void acceptSharedHit(
+      TrekStructureHeightCache.State var0,
+      ChunkGenerator var1,
+      int var2,
+      int var3,
+      Types var4,
+      LevelHeightAccessor var5,
+      RandomState var6,
+      TrekStructureHeightCache.ContextCache var7,
+      long var8,
+      TrekStructureHeightCache.Entry var10
+   ) {
+      bind(var0, var1, var2, var3, var4, var5, var6, var7, var8);
+      var0.value = var10.value;
+      var0.cached = true;
+      var0.pending = false;
+      var0.pendingEntry = null;
+      recordHit(var0.variant, SHARED_HITS);
+   }
 
-    private static void recordHit(int n, LongAdder longAdder) {
-        HITS.increment();
-        longAdder.increment();
-        VARIANT_HITS[n].increment();
-    }
+   private static void bind(
+      TrekStructureHeightCache.State var0,
+      ChunkGenerator var1,
+      int var2,
+      int var3,
+      Types var4,
+      LevelHeightAccessor var5,
+      RandomState var6,
+      TrekStructureHeightCache.ContextCache var7,
+      long var8
+   ) {
+      var0.generator = var1;
+      var0.world = var5;
+      var0.noiseConfig = var6;
+      var0.heightmap = var4;
+      var0.context = var7;
+      var0.coordinate = var8;
+      var0.x = var2;
+      var0.z = var3;
+   }
 
-    private static boolean await(Entry entry, long l) {
-        long l2 = System.nanoTime() + l;
-        while (!entry.ready) {
-            long l3 = l2 - System.nanoTime();
-            if (l3 <= 0L || Thread.currentThread().isInterrupted()) {
-                return entry.ready;
-            }
-            LockSupport.parkNanos(Math.min(l3, 100000L));
-        }
-        return true;
-    }
+   private static void recordHit(int var0, LongAdder var1) {
+      HITS.increment();
+      var1.increment();
+      VARIANT_HITS[var0].increment();
+   }
 
-    private static long coordinateKey(int n, int n2) {
-        return (long)n << 32 ^ (long)n2 & 0xFFFFFFFFL;
-    }
+   private static boolean await(TrekStructureHeightCache.Entry var0, long var1) {
+      long var3 = System.nanoTime() + var1;
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    private static int cachedEntries() {
-        Object object = CONTEXT_LOCK;
-        synchronized (object) {
-            int n = 0;
-            for (ContextCache contextCache : CONTEXTS) {
-                n += contextCache.size();
-            }
-            return n;
-        }
-    }
+      while (!var0.ready) {
+         long var5 = var3 - System.nanoTime();
+         if (var5 <= 0L || Thread.currentThread().isInterrupted()) {
+            return var0.ready;
+         }
 
-    private static int classify(Holder<Structure> holder) {
-        Optional optional = holder.method_40230();
-        if (optional.isEmpty()) {
+         LockSupport.parkNanos(Math.min(var5, 100000L));
+      }
+
+      return true;
+   }
+
+   private static long coordinateKey(int var0, int var1) {
+      return (long)var0 << 32 ^ (long)var1 & 4294967295L;
+   }
+
+   private static int cachedEntries() {
+      synchronized (CONTEXT_LOCK) {
+         int var1 = 0;
+
+         for (TrekStructureHeightCache.ContextCache var3 : CONTEXTS) {
+            var1 += var3.size();
+         }
+
+         return var1;
+      }
+   }
+
+   private static int classify(Holder<Structure> var0) {
+      Optional var1 = var0.unwrapKey();
+      if (var1.isEmpty()) {
+         return -1;
+      } else {
+         ResourceLocation var2 = ((ResourceKey)var1.get()).location();
+         if (!"trek".equals(var2.getNamespace())) {
             return -1;
-        }
-        ResourceLocation resourceLocation = ((ResourceKey)optional.get()).method_29177();
-        if (!"trek".equals(resourceLocation.method_12836())) {
-            return -1;
-        }
-        return switch (resourceLocation.method_12832()) {
-            case "monster_room/upper/dripstone" -> 0;
-            case "monster_room/upper/lush" -> 1;
-            case "monster_room/upper/oak" -> 2;
-            case "monster_room/upper/default" -> 3;
-            default -> -1;
-        };
-    }
+         } else {
+            String var3 = var2.getPath();
 
-    private static LongAdder[] adders() {
-        LongAdder[] longAdderArray = new LongAdder[4];
-        for (int i = 0; i < longAdderArray.length; ++i) {
-            longAdderArray[i] = new LongAdder();
-        }
-        return longAdderArray;
-    }
+            return switch (var3) {
+               case "monster_room/upper/dripstone" -> 0;
+               case "monster_room/upper/lush" -> 1;
+               case "monster_room/upper/oak" -> 2;
+               case "monster_room/upper/default" -> 3;
+               default -> -1;
+            };
+         }
+      }
+   }
 
-    private static void reset(LongAdder[] longAdderArray) {
-        for (LongAdder longAdder : longAdderArray) {
-            longAdder.reset();
-        }
-    }
+   private static LongAdder[] adders() {
+      LongAdder[] var0 = new LongAdder[4];
 
-    private static String variantSummary() {
-        StringBuilder stringBuilder = new StringBuilder();
-        for (int i = 0; i < 4; ++i) {
-            if (i != 0) {
-                stringBuilder.append(',');
-            }
-            stringBuilder.append(VARIANT_NAMES[i]).append('=').append(VARIANT_SCOPES[i].sum()).append('/').append(VARIANT_HITS[i].sum()).append('/').append(VARIANT_MISSES[i].sum());
-        }
-        return stringBuilder.toString();
-    }
+      for (int var1 = 0; var1 < var0.length; var1++) {
+         var0[var1] = new LongAdder();
+      }
 
-    private static final class State {
-        private long epoch = Long.MIN_VALUE;
-        private int scopeDepth;
-        private int variant = -1;
-        private ChunkGenerator generator;
-        private LevelHeightAccessor world;
-        private RandomState noiseConfig;
-        private Heightmap.Types heightmap;
-        private ContextCache context;
-        private Entry pendingEntry;
-        private long coordinate;
-        private int x;
-        private int z;
-        private int value;
-        private long startedNanos;
-        private boolean cached;
-        private boolean pending;
+      return var0;
+   }
 
-        private State() {
-        }
+   private static void reset(LongAdder[] var0) {
+      for (LongAdder var4 : var0) {
+         var4.reset();
+      }
+   }
 
-        private void reset(long l) {
-            this.epoch = l;
-            this.scopeDepth = 0;
-            this.variant = -1;
-            this.generator = null;
-            this.world = null;
-            this.noiseConfig = null;
-            this.heightmap = null;
-            this.context = null;
-            this.pendingEntry = null;
-            this.cached = false;
-            this.pending = false;
-        }
-    }
+   private static String variantSummary() {
+      StringBuilder var0 = new StringBuilder();
 
-    private static final class Entry {
-        private final Thread owner;
-        private volatile int value;
-        private volatile boolean ready;
+      for (int var1 = 0; var1 < 4; var1++) {
+         if (var1 != 0) {
+            var0.append(',');
+         }
 
-        private Entry(Thread thread) {
-            this.owner = thread;
-        }
+         var0.append(VARIANT_NAMES[var1])
+            .append('=')
+            .append(VARIANT_SCOPES[var1].sum())
+            .append('/')
+            .append(VARIANT_HITS[var1].sum())
+            .append('/')
+            .append(VARIANT_MISSES[var1].sum());
+      }
 
-        private void complete(int n) {
-            this.value = n;
-            this.ready = true;
-        }
-    }
+      return var0.toString();
+   }
 
-    private static final class ContextCache {
-        private final ChunkGenerator generator;
-        private final LevelHeightAccessor world;
-        private final RandomState noiseConfig;
-        private final Heightmap.Types heightmap;
-        private final Segment[] segments = new Segment[16];
+   private static final class ContextCache {
+      private final ChunkGenerator generator;
+      private final LevelHeightAccessor world;
+      private final RandomState noiseConfig;
+      private final Types heightmap;
+      private final TrekStructureHeightCache.Segment[] segments = new TrekStructureHeightCache.Segment[16];
 
-        private ContextCache(ChunkGenerator chunkGenerator, LevelHeightAccessor levelHeightAccessor, RandomState randomState, Heightmap.Types types) {
-            this.generator = chunkGenerator;
-            this.world = levelHeightAccessor;
-            this.noiseConfig = randomState;
-            this.heightmap = types;
-            for (int i = 0; i < this.segments.length; ++i) {
-                this.segments[i] = new Segment();
-            }
-        }
+      private ContextCache(ChunkGenerator var1, LevelHeightAccessor var2, RandomState var3, Types var4) {
+         this.generator = var1;
+         this.world = var2;
+         this.noiseConfig = var3;
+         this.heightmap = var4;
 
-        private boolean matches(ChunkGenerator chunkGenerator, LevelHeightAccessor levelHeightAccessor, RandomState randomState, Heightmap.Types types) {
-            return this.generator == chunkGenerator && this.world == levelHeightAccessor && this.noiseConfig == randomState && this.heightmap == types;
-        }
+         for (int var5 = 0; var5 < this.segments.length; var5++) {
+            this.segments[var5] = new TrekStructureHeightCache.Segment();
+         }
+      }
 
-        private Entry getOrCreate(long l, Thread thread) {
-            int n = Long.hashCode(l);
-            n ^= n >>> 16;
-            return this.segments[n & 0xF].getOrCreate(l, thread);
-        }
+      private boolean matches(ChunkGenerator var1, LevelHeightAccessor var2, RandomState var3, Types var4) {
+         return this.generator == var1 && this.world == var2 && this.noiseConfig == var3 && this.heightmap == var4;
+      }
 
-        private int size() {
-            int n = 0;
-            for (Segment segment : this.segments) {
-                n += segment.size();
-            }
-            return n;
-        }
-    }
+      private TrekStructureHeightCache.Entry getOrCreate(long var1, Thread var3) {
+         int var4 = Long.hashCode(var1);
+         var4 ^= var4 >>> 16;
+         return this.segments[var4 & 15].getOrCreate(var1, var3);
+      }
 
-    private static final class Segment {
-        private final Long2ObjectOpenHashMap<Entry> entries = new Long2ObjectOpenHashMap();
+      private int size() {
+         int var1 = 0;
 
-        private Segment() {
-        }
+         for (TrekStructureHeightCache.Segment var5 : this.segments) {
+            var1 += var5.size();
+         }
 
-        private synchronized Entry getOrCreate(long l, Thread thread) {
-            Entry entry = (Entry)this.entries.get(l);
-            if (entry != null) {
-                return entry;
-            }
+         return var1;
+      }
+   }
+
+   private static final class Entry {
+      private final Thread owner;
+      private volatile int value;
+      private volatile boolean ready;
+
+      private Entry(Thread var1) {
+         this.owner = var1;
+      }
+
+      private void complete(int var1) {
+         this.value = var1;
+         this.ready = true;
+      }
+   }
+
+   private static final class Segment {
+      private final Long2ObjectOpenHashMap<TrekStructureHeightCache.Entry> entries = new Long2ObjectOpenHashMap<>();
+
+      private synchronized TrekStructureHeightCache.Entry getOrCreate(long var1, Thread var3) {
+         TrekStructureHeightCache.Entry var4 = this.entries.get(var1);
+         if (var4 != null) {
+            return var4;
+         } else {
             if (this.entries.size() >= 4096) {
-                CACHE_EVICTIONS.add(this.entries.size());
-                this.entries.clear();
+               TrekStructureHeightCache.CACHE_EVICTIONS.add((long)this.entries.size());
+               this.entries.clear();
             }
-            entry = new Entry(thread);
-            this.entries.put(l, (Object)entry);
-            return entry;
-        }
 
-        private synchronized int size() {
-            return this.entries.size();
-        }
-    }
+            var4 = new TrekStructureHeightCache.Entry(var3);
+            this.entries.put(var1, var4);
+            return var4;
+         }
+      }
+
+      private synchronized int size() {
+         return this.entries.size();
+      }
+   }
+
+   private static final class State {
+      private long epoch = Long.MIN_VALUE;
+      private int scopeDepth;
+      private int variant = -1;
+      private ChunkGenerator generator;
+      private LevelHeightAccessor world;
+      private RandomState noiseConfig;
+      private Types heightmap;
+      private TrekStructureHeightCache.ContextCache context;
+      private TrekStructureHeightCache.Entry pendingEntry;
+      private long coordinate;
+      private int x;
+      private int z;
+      private int value;
+      private long startedNanos;
+      private boolean cached;
+      private boolean pending;
+
+      private void reset(long var1) {
+         this.epoch = var1;
+         this.scopeDepth = 0;
+         this.variant = -1;
+         this.generator = null;
+         this.world = null;
+         this.noiseConfig = null;
+         this.heightmap = null;
+         this.context = null;
+         this.pendingEntry = null;
+         this.cached = false;
+         this.pending = false;
+      }
+   }
 }
-

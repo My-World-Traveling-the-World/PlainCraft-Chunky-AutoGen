@@ -1,9 +1,3 @@
-/*
- * Decompiled with CFR 0.152.
- * 
- * Could not load the following classes:
- *  net.minecraft.client.gui.components.LerpingBossEvent
- */
 package local.plaincraftchunkyautogen;
 
 import java.util.Collection;
@@ -13,116 +7,128 @@ import java.util.regex.Pattern;
 import net.minecraft.client.gui.components.LerpingBossEvent;
 
 public final class PlainCraftChunkyProgress {
-    private static final Pattern CHUNKY_BOSS_BAR_TITLE = Pattern.compile("^([A-Za-z0-9_.-]+:[A-Za-z0-9_./-]+) \\| (\\d+(?:\\.\\d+)?)% \\| (\\d+):(\\d{2}):(\\d{2})$");
-    private static final long ACTIVE_TIMEOUT_MILLIS = 5000L;
-    private static volatile Snapshot snapshot = Snapshot.idle("\u6ca1\u6709\u6b63\u5728\u8fd0\u884c\u7684 Chunky \u4efb\u52a1");
+   private static final Pattern CHUNKY_BOSS_BAR_TITLE = Pattern.compile(
+      "^([A-Za-z0-9_.-]+:[A-Za-z0-9_./-]+) \\| (\\d+(?:\\.\\d+)?)% \\| (\\d+):(\\d{2}):(\\d{2})$"
+   );
+   private static final long ACTIVE_TIMEOUT_MILLIS = 5000L;
+   private static volatile PlainCraftChunkyProgress.Snapshot snapshot = PlainCraftChunkyProgress.Snapshot.idle("没有正在运行的 Chunky 任务");
 
-    private PlainCraftChunkyProgress() {
-    }
+   private PlainCraftChunkyProgress() {
+   }
 
-    public static void updateFromBossBars(Collection<LerpingBossEvent> collection) {
-        if (collection == null || collection.isEmpty()) {
-            PlainCraftChunkyProgress.markStaleIfNeeded();
-            return;
-        }
-        Snapshot snapshot = null;
-        for (LerpingBossEvent lerpingBossEvent : collection) {
-            Snapshot snapshot2 = PlainCraftChunkyProgress.parseBossBar(lerpingBossEvent);
-            if (snapshot2 == null || snapshot != null && !(snapshot2.percent > snapshot.percent)) continue;
-            snapshot = snapshot2;
-        }
-        if (snapshot != null) {
-            PlainCraftChunkyProgress.snapshot = snapshot;
-        } else {
-            PlainCraftChunkyProgress.markStaleIfNeeded();
-        }
-    }
+   public static void updateFromBossBars(Collection<LerpingBossEvent> var0) {
+      if (var0 != null && !var0.isEmpty()) {
+         PlainCraftChunkyProgress.Snapshot var1 = null;
 
-    public static boolean isChunkyBossBar(LerpingBossEvent lerpingBossEvent) {
-        return PlainCraftChunkyProgress.parseBossBar(lerpingBossEvent) != null;
-    }
+         for (LerpingBossEvent var3 : var0) {
+            PlainCraftChunkyProgress.Snapshot var4 = parseBossBar(var3);
+            if (var4 != null && (var1 == null || var4.percent > var1.percent)) {
+               var1 = var4;
+            }
+         }
 
-    public static void markTaskSubmitted(int n, int n2) {
-        snapshot = new Snapshot(true, "\u6b63\u5728\u7b49\u5f85 Chunky \u5efa\u7acb\u4efb\u52a1", "", 0.0, 0L, 0L, n, n2, System.currentTimeMillis());
-    }
+         if (var1 != null) {
+            snapshot = var1;
+         } else {
+            markStaleIfNeeded();
+         }
+      } else {
+         markStaleIfNeeded();
+      }
+   }
 
-    public static void markTaskCancelled() {
-        snapshot = Snapshot.idle("\u5df2\u8bf7\u6c42\u5173\u95ed Chunky \u4efb\u52a1");
-    }
+   public static boolean isChunkyBossBar(LerpingBossEvent var0) {
+      return parseBossBar(var0) != null;
+   }
 
-    public static Snapshot current() {
-        PlainCraftChunkyProgress.markStaleIfNeeded();
-        return snapshot;
-    }
+   public static void markTaskSubmitted(int var0, int var1) {
+      snapshot = new PlainCraftChunkyProgress.Snapshot(true, "正在等待 Chunky 建立任务", "", 0.0, 0L, 0L, var0, var1, System.currentTimeMillis());
+   }
 
-    private static Snapshot parseBossBar(LerpingBossEvent lerpingBossEvent) {
-        if (lerpingBossEvent == null || lerpingBossEvent.method_5414() == null) {
+   public static void markTaskCancelled() {
+      snapshot = PlainCraftChunkyProgress.Snapshot.idle("已请求关闭 Chunky 任务");
+   }
+
+   public static PlainCraftChunkyProgress.Snapshot current() {
+      markStaleIfNeeded();
+      return snapshot;
+   }
+
+   private static PlainCraftChunkyProgress.Snapshot parseBossBar(LerpingBossEvent var0) {
+      if (var0 != null && var0.getName() != null) {
+         String var1 = var0.getName().getString();
+         Matcher var2 = CHUNKY_BOSS_BAR_TITLE.matcher(var1);
+         if (!var2.matches()) {
             return null;
-        }
-        String string = lerpingBossEvent.method_5414().getString();
-        Matcher matcher = CHUNKY_BOSS_BAR_TITLE.matcher(string);
-        if (!matcher.matches()) {
-            return null;
-        }
-        try {
-            String string2 = matcher.group(1);
-            double d = Double.parseDouble(matcher.group(2));
-            long l = PlainCraftChunkyProgress.parseSeconds(matcher.group(3), matcher.group(4), matcher.group(5));
-            long l2 = PlainCraftChunkyProgress.estimateTotalSeconds(d, l);
-            return new Snapshot(true, string, string2, PlainCraftChunkyProgress.clampPercent(d), l, l2, 0, 0, System.currentTimeMillis());
-        }
-        catch (RuntimeException runtimeException) {
-            return null;
-        }
-    }
+         } else {
+            try {
+               String var3 = var2.group(1);
+               double var4 = Double.parseDouble(var2.group(2));
+               long var6 = parseSeconds(var2.group(3), var2.group(4), var2.group(5));
+               long var8 = estimateTotalSeconds(var4, var6);
+               return new PlainCraftChunkyProgress.Snapshot(true, var1, var3, clampPercent(var4), var6, var8, 0, 0, System.currentTimeMillis());
+            } catch (RuntimeException var10) {
+               return null;
+            }
+         }
+      } else {
+         return null;
+      }
+   }
 
-    private static void markStaleIfNeeded() {
-        Snapshot snapshot = PlainCraftChunkyProgress.snapshot;
-        if (snapshot.active && System.currentTimeMillis() - snapshot.updatedAtMillis > 5000L) {
-            PlainCraftChunkyProgress.snapshot = Snapshot.idle("\u6ca1\u6709\u6b63\u5728\u8fd0\u884c\u7684 Chunky \u4efb\u52a1");
-        }
-    }
+   private static void markStaleIfNeeded() {
+      PlainCraftChunkyProgress.Snapshot var0 = snapshot;
+      if (var0.active && System.currentTimeMillis() - var0.updatedAtMillis > 5000L) {
+         snapshot = PlainCraftChunkyProgress.Snapshot.idle("没有正在运行的 Chunky 任务");
+      }
+   }
 
-    private static long parseSeconds(String string, String string2, String string3) {
-        return Long.parseLong(string) * 3600L + Long.parseLong(string2) * 60L + Long.parseLong(string3);
-    }
+   private static long parseSeconds(String var0, String var1, String var2) {
+      return Long.parseLong(var0) * 3600L + Long.parseLong(var1) * 60L + Long.parseLong(var2);
+   }
 
-    private static long estimateTotalSeconds(double d, long l) {
-        double d2 = 1.0 - PlainCraftChunkyProgress.clampPercent(d) / 100.0;
-        if (l <= 0L || d2 <= 0.001) {
-            return l;
-        }
-        return Math.max(l, Math.round((double)l / d2));
-    }
+   private static long estimateTotalSeconds(double var0, long var2) {
+      double var4 = 1.0 - clampPercent(var0) / 100.0;
+      return var2 > 0L && !(var4 <= 0.001) ? Math.max(var2, Math.round((double)var2 / var4)) : var2;
+   }
 
-    private static double clampPercent(double d) {
-        return Math.max(0.0, Math.min(100.0, d));
-    }
+   private static double clampPercent(double var0) {
+      return Math.max(0.0, Math.min(100.0, var0));
+   }
 
-    public record Snapshot(boolean active, String message, String world, double percent, long remainingSeconds, long totalSeconds, int radiusChunks, int workingCount, long updatedAtMillis) {
-        static Snapshot idle(String string) {
-            return new Snapshot(false, string, "", 0.0, 0L, 0L, 0, 0, System.currentTimeMillis());
-        }
+   public static record Snapshot(
+      boolean active,
+      String message,
+      String world,
+      double percent,
+      long remainingSeconds,
+      long totalSeconds,
+      int radiusChunks,
+      int workingCount,
+      long updatedAtMillis
+   ) {
+      static PlainCraftChunkyProgress.Snapshot idle(String var0) {
+         return new PlainCraftChunkyProgress.Snapshot(false, var0, "", 0.0, 0L, 0L, 0, 0, System.currentTimeMillis());
+      }
 
-        public String percentText() {
-            return String.format(Locale.ROOT, "%.2f%%", this.percent);
-        }
+      public String percentText() {
+         return String.format(Locale.ROOT, "%.2f%%", this.percent);
+      }
 
-        public String remainingText() {
-            return this.remainingSeconds > 0L ? Snapshot.formatTime(this.remainingSeconds) : "--:--:--";
-        }
+      public String remainingText() {
+         return this.remainingSeconds > 0L ? formatTime(this.remainingSeconds) : "--:--:--";
+      }
 
-        public String totalText() {
-            return this.totalSeconds > 0L ? Snapshot.formatTime(this.totalSeconds) : "--:--:--";
-        }
+      public String totalText() {
+         return this.totalSeconds > 0L ? formatTime(this.totalSeconds) : "--:--:--";
+      }
 
-        private static String formatTime(long l) {
-            long l2 = Math.max(0L, l);
-            long l3 = l2 / 3600L;
-            long l4 = l2 % 3600L / 60L;
-            long l5 = l2 % 60L;
-            return String.format(Locale.ROOT, "%d:%02d:%02d", l3, l4, l5);
-        }
-    }
+      private static String formatTime(long var0) {
+         long var2 = Math.max(0L, var0);
+         long var4 = var2 / 3600L;
+         long var6 = var2 % 3600L / 60L;
+         long var8 = var2 % 60L;
+         return String.format(Locale.ROOT, "%d:%02d:%02d", var4, var6, var8);
+      }
+   }
 }
-

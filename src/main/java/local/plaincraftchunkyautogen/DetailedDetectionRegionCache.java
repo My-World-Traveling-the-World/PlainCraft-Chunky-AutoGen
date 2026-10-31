@@ -1,12 +1,3 @@
-/*
- * Decompiled with CFR 0.152.
- * 
- * Could not load the following classes:
- *  net.minecraft.world.level.ChunkPos
- *  net.minecraft.world.level.chunk.ChunkAccess
- *  net.minecraft.world.level.levelgen.GenerationStep$Decoration
- *  net.minecraft.world.level.levelgen.structure.Structure
- */
 package local.plaincraftchunkyautogen;
 
 import java.lang.invoke.MethodHandle;
@@ -15,473 +6,486 @@ import java.lang.invoke.MethodType;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
+import java.util.Map.Entry;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import local.plaincraftchunkyautogen.WorldGenHeightResolver;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.ChunkAccess;
-import net.minecraft.world.level.levelgen.GenerationStep;
+import net.minecraft.world.level.levelgen.GenerationStep.Decoration;
 import net.minecraft.world.level.levelgen.structure.Structure;
 
 public final class DetailedDetectionRegionCache {
-    private static final String OCEAN_FLOOR = "OCEAN_FLOOR_WG";
-    private static final String WORLD_SURFACE = "WORLD_SURFACE_WG";
-    private static final Object FALLBACK_LOCK = new Object();
-    private static final ConcurrentHashMap<RegionKey, RegionCache> REGIONS = new ConcurrentHashMap();
-    private static final ThreadLocal<Context> CURRENT = new ThreadLocal();
-    private static final AtomicInteger ACTIVE = new AtomicInteger();
-    private static final AtomicLong HEIGHT_HITS = new AtomicLong();
-    private static final AtomicLong HEIGHT_MISSES = new AtomicLong();
-    private static final AtomicLong STATUS_HITS = new AtomicLong();
-    private static final AtomicLong STATUS_MISSES = new AtomicLong();
-    private static final AtomicLong HEIGHT_QUERY_NANOS = new AtomicLong();
-    private static final AtomicLong DIRECT_HEIGHT_QUERIES = new AtomicLong();
-    private static final AtomicLong ORIGINAL_HEIGHT_FALLBACKS = new AtomicLong();
-    private static final AtomicLong STATUS_QUERY_NANOS = new AtomicLong();
-    private static final AtomicLong STRUCTURE_HITS = new AtomicLong();
-    private static final AtomicLong STRUCTURE_MISSES = new AtomicLong();
-    private static final AtomicLong STRUCTURE_QUERY_NANOS = new AtomicLong();
-    private static final AtomicLong PREPARED_REGIONS = new AtomicLong();
-    private static volatile MethodHandle heightMethod;
-    private static volatile MethodHandle statusMethod;
+   private static final String OCEAN_FLOOR = "OCEAN_FLOOR_WG";
+   private static final String WORLD_SURFACE = "WORLD_SURFACE_WG";
+   private static final Object FALLBACK_LOCK = new Object();
+   private static final ConcurrentHashMap<DetailedDetectionRegionCache.RegionKey, DetailedDetectionRegionCache.RegionCache> REGIONS = new ConcurrentHashMap<>();
+   private static final ThreadLocal<DetailedDetectionRegionCache.Context> CURRENT = new ThreadLocal<>();
+   private static final AtomicInteger ACTIVE = new AtomicInteger();
+   private static final AtomicLong HEIGHT_HITS = new AtomicLong();
+   private static final AtomicLong HEIGHT_MISSES = new AtomicLong();
+   private static final AtomicLong STATUS_HITS = new AtomicLong();
+   private static final AtomicLong STATUS_MISSES = new AtomicLong();
+   private static final AtomicLong HEIGHT_QUERY_NANOS = new AtomicLong();
+   private static final AtomicLong DIRECT_HEIGHT_QUERIES = new AtomicLong();
+   private static final AtomicLong ORIGINAL_HEIGHT_FALLBACKS = new AtomicLong();
+   private static final AtomicLong STATUS_QUERY_NANOS = new AtomicLong();
+   private static final AtomicLong STRUCTURE_HITS = new AtomicLong();
+   private static final AtomicLong STRUCTURE_MISSES = new AtomicLong();
+   private static final AtomicLong STRUCTURE_QUERY_NANOS = new AtomicLong();
+   private static final AtomicLong PREPARED_REGIONS = new AtomicLong();
+   private static volatile MethodHandle heightMethod;
+   private static volatile MethodHandle statusMethod;
 
-    private DetailedDetectionRegionCache() {
-    }
+   private DetailedDetectionRegionCache() {
+   }
 
-    public static void enter(Object object, String string, int n, int n2, int n3, int n4, int n5, int n6) {
-        if (CURRENT.get() != null) {
-            CURRENT.remove();
-            ACTIVE.decrementAndGet();
-        }
-        RegionCache regionCache = DetailedDetectionRegionCache.region(object, string, n, n2);
-        CURRENT.set(new Context(object, string, regionCache, ConcurrentHashMap.newKeySet()));
-        for (int i = n3 >> 5; i <= n4 >> 5; ++i) {
-            for (int j = n5 >> 5; j <= n6 >> 5; ++j) {
-                DetailedDetectionRegionCache.region(object, string, i, j);
-                PREPARED_REGIONS.incrementAndGet();
-            }
-        }
-        ACTIVE.incrementAndGet();
-    }
+   public static void enter(Object var0, String var1, int var2, int var3, int var4, int var5, int var6, int var7) {
+      if (CURRENT.get() != null) {
+         CURRENT.remove();
+         ACTIVE.decrementAndGet();
+      }
 
-    public static void exit() {
-        if (CURRENT.get() != null) {
-            CURRENT.remove();
-            ACTIVE.decrementAndGet();
-        }
-    }
+      DetailedDetectionRegionCache.RegionCache var8 = region(var0, var1, var2, var3);
+      CURRENT.set(new DetailedDetectionRegionCache.Context(var0, var1, var8, ConcurrentHashMap.newKeySet()));
 
-    public static Object lock() {
-        Context context = CURRENT.get();
-        return context == null ? FALLBACK_LOCK : context.lockCache.lock;
-    }
+      for (int var9 = var4 >> 5; var9 <= var5 >> 5; var9++) {
+         for (int var10 = var6 >> 5; var10 <= var7 >> 5; var10++) {
+            region(var0, var1, var9, var10);
+            PREPARED_REGIONS.incrementAndGet();
+         }
+      }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    public static int height(Object object, Object object2, Object object3, int n, int n2, String string, String string2) {
-        Integer n3;
-        Context context = CURRENT.get();
-        if (context == null) {
-            return DetailedDetectionRegionCache.invokeHeight(object, object2, object3, n, n2, string, string2);
-        }
-        RegionCache regionCache = DetailedDetectionRegionCache.region(context.world, context.dimension, n >> 9, n2 >> 9);
-        HeightKind heightKind = HeightKind.of(string, string2);
-        HeightTile heightTile = heightKind == null ? null : regionCache.heightTile(heightKind, n >> 4, n2 >> 4);
-        int n4 = (n2 & 0xF) << 4 | n & 0xF;
-        Integer n5 = n3 = heightTile == null ? regionCache.otherHeights.get(new HeightKey(DetailedDetectionRegionCache.pack(n, n2), string, string2)) : heightTile.get(n4);
-        if (n3 != null) {
+      ACTIVE.incrementAndGet();
+   }
+
+   public static void exit() {
+      if (CURRENT.get() != null) {
+         CURRENT.remove();
+         ACTIVE.decrementAndGet();
+      }
+   }
+
+   public static Object lock() {
+      DetailedDetectionRegionCache.Context var0 = CURRENT.get();
+      return var0 == null ? FALLBACK_LOCK : var0.lockCache.lock;
+   }
+
+   public static int height(Object var0, Object var1, Object var2, int var3, int var4, String var5, String var6) {
+      DetailedDetectionRegionCache.Context var7 = CURRENT.get();
+      if (var7 == null) {
+         return invokeHeight(var0, var1, var2, var3, var4, var5, var6);
+      } else {
+         DetailedDetectionRegionCache.RegionCache var8 = region(var7.world, var7.dimension, var3 >> 9, var4 >> 9);
+         DetailedDetectionRegionCache.HeightKind var9 = DetailedDetectionRegionCache.HeightKind.of(var5, var6);
+         DetailedDetectionRegionCache.HeightTile var10 = var9 == null ? null : var8.heightTile(var9, var3 >> 4, var4 >> 4);
+         int var11 = (var4 & 15) << 4 | var3 & 15;
+         Integer var12 = var10 == null ? var8.otherHeights.get(new DetailedDetectionRegionCache.HeightKey(pack(var3, var4), var5, var6)) : var10.get(var11);
+         if (var12 != null) {
             HEIGHT_HITS.incrementAndGet();
-            return n3;
-        }
-        if (heightTile != null) {
-            HeightTile heightTile2 = heightTile;
-            synchronized (heightTile2) {
-                n3 = heightTile.get(n4);
-                if (n3 != null) {
-                    HEIGHT_HITS.incrementAndGet();
-                    return n3;
-                }
-                int n6 = DetailedDetectionRegionCache.queryHeight(object, object2, object3, n, n2, string, string2);
-                heightTile.put(n4, n6);
-                HEIGHT_MISSES.incrementAndGet();
-                return n6;
+            return var12;
+         } else if (var10 != null) {
+            synchronized (var10) {
+               var12 = var10.get(var11);
+               if (var12 != null) {
+                  HEIGHT_HITS.incrementAndGet();
+                  return var12;
+               } else {
+                  int var14 = queryHeight(var0, var1, var2, var3, var4, var5, var6);
+                  var10.put(var11, var14);
+                  HEIGHT_MISSES.incrementAndGet();
+                  return var14;
+               }
             }
-        }
-        int n7 = DetailedDetectionRegionCache.queryHeight(object, object2, object3, n, n2, string, string2);
-        regionCache.otherHeights.put(new HeightKey(DetailedDetectionRegionCache.pack(n, n2), string, string2), n7);
-        HEIGHT_MISSES.incrementAndGet();
-        return n7;
-    }
+         } else {
+            int var13 = queryHeight(var0, var1, var2, var3, var4, var5, var6);
+            var8.otherHeights.put(new DetailedDetectionRegionCache.HeightKey(pack(var3, var4), var5, var6), var13);
+            HEIGHT_MISSES.incrementAndGet();
+            return var13;
+         }
+      }
+   }
 
-    public static boolean chunkStatus(Object object, Object object2, int n, int n2, String string) {
-        Context context = CURRENT.get();
-        if (context == null) {
-            return DetailedDetectionRegionCache.invokeStatus(object, object2, string);
-        }
-        RegionCache regionCache = DetailedDetectionRegionCache.region(context.world, context.dimension, n >> 5, n2 >> 5);
-        StatusKey statusKey = new StatusKey(n, n2, string);
-        Boolean bl = regionCache.statuses.get(statusKey);
-        if (bl != null) {
+   public static boolean chunkStatus(Object var0, Object var1, int var2, int var3, String var4) {
+      DetailedDetectionRegionCache.Context var5 = CURRENT.get();
+      if (var5 == null) {
+         return invokeStatus(var0, var1, var4);
+      } else {
+         DetailedDetectionRegionCache.RegionCache var6 = region(var5.world, var5.dimension, var2 >> 5, var3 >> 5);
+         DetailedDetectionRegionCache.StatusKey var7 = new DetailedDetectionRegionCache.StatusKey(var2, var3, var4);
+         Boolean var8 = var6.statuses.get(var7);
+         if (var8 != null) {
             STATUS_HITS.incrementAndGet();
-            return bl;
-        }
-        if (context.incompleteStatuses.contains(statusKey)) {
+            return var8;
+         } else if (var5.incompleteStatuses.contains(var7)) {
             STATUS_HITS.incrementAndGet();
             return false;
-        }
-        long l = System.nanoTime();
-        boolean bl2 = DetailedDetectionRegionCache.invokeStatus(object, object2, string);
-        STATUS_QUERY_NANOS.addAndGet(System.nanoTime() - l);
-        STATUS_MISSES.incrementAndGet();
-        if (bl2) {
-            regionCache.statuses.put(statusKey, true);
-        } else {
-            context.incompleteStatuses.add(statusKey);
-        }
-        return bl2;
-    }
-
-    public static Map blockingStructureReferences(ChunkAccess chunkAccess) {
-        Context context = CURRENT.get();
-        if (context == null) {
-            return DetailedDetectionRegionCache.filterBlockingStructureReferences(chunkAccess);
-        }
-        ChunkPos chunkPos = chunkAccess.method_12004();
-        int n = chunkPos.field_9181;
-        int n2 = chunkPos.field_9180;
-        RegionCache regionCache = DetailedDetectionRegionCache.region(context.world, context.dimension, n >> 5, n2 >> 5);
-        long l2 = DetailedDetectionRegionCache.pack(n, n2);
-        Map map = regionCache.blockingStructures.get(l2);
-        if (map != null) {
-            STRUCTURE_HITS.incrementAndGet();
-            return map;
-        }
-        AtomicBoolean atomicBoolean = new AtomicBoolean();
-        Map map2 = regionCache.blockingStructures.computeIfAbsent(l2, l -> {
-            atomicBoolean.set(true);
-            STRUCTURE_MISSES.incrementAndGet();
-            return DetailedDetectionRegionCache.filterBlockingStructureReferences(chunkAccess);
-        });
-        if (!atomicBoolean.get()) {
-            STRUCTURE_HITS.incrementAndGet();
-        }
-        return map2;
-    }
-
-    public static void resetTelemetryAndCaches() {
-        HEIGHT_HITS.set(0L);
-        HEIGHT_MISSES.set(0L);
-        STATUS_HITS.set(0L);
-        STATUS_MISSES.set(0L);
-        HEIGHT_QUERY_NANOS.set(0L);
-        DIRECT_HEIGHT_QUERIES.set(0L);
-        ORIGINAL_HEIGHT_FALLBACKS.set(0L);
-        STATUS_QUERY_NANOS.set(0L);
-        STRUCTURE_HITS.set(0L);
-        STRUCTURE_MISSES.set(0L);
-        STRUCTURE_QUERY_NANOS.set(0L);
-        PREPARED_REGIONS.set(0L);
-    }
-
-    public static void clearCaches() {
-        if (ACTIVE.get() == 0) {
-            REGIONS.clear();
-        }
-    }
-
-    public static long heightHits() {
-        return HEIGHT_HITS.get();
-    }
-
-    public static long heightMisses() {
-        return HEIGHT_MISSES.get();
-    }
-
-    public static long statusHits() {
-        return STATUS_HITS.get();
-    }
-
-    public static long statusMisses() {
-        return STATUS_MISSES.get();
-    }
-
-    public static long heightQueryNanos() {
-        return HEIGHT_QUERY_NANOS.get();
-    }
-
-    public static long directHeightQueries() {
-        return DIRECT_HEIGHT_QUERIES.get();
-    }
-
-    public static long originalHeightFallbacks() {
-        return ORIGINAL_HEIGHT_FALLBACKS.get();
-    }
-
-    public static long heightTiles() {
-        long l = 0L;
-        for (RegionCache regionCache : REGIONS.values()) {
-            l += (long)regionCache.heightTileCount();
-        }
-        return l;
-    }
-
-    public static long statusQueryNanos() {
-        return STATUS_QUERY_NANOS.get();
-    }
-
-    public static long structureHits() {
-        return STRUCTURE_HITS.get();
-    }
-
-    public static long structureMisses() {
-        return STRUCTURE_MISSES.get();
-    }
-
-    public static long structureQueryNanos() {
-        return STRUCTURE_QUERY_NANOS.get();
-    }
-
-    public static long preparedRegions() {
-        return PREPARED_REGIONS.get();
-    }
-
-    public static int regionCount() {
-        return REGIONS.size();
-    }
-
-    private static int invokeHeight(Object object, Object object2, Object object3, int n, int n2, String string, String string2) {
-        try {
-            MethodHandle methodHandle = heightMethod;
-            if (methodHandle == null) {
-                methodHandle = DetailedDetectionRegionCache.resolveHeightMethod();
+         } else {
+            long var9 = System.nanoTime();
+            boolean var11 = invokeStatus(var0, var1, var4);
+            STATUS_QUERY_NANOS.addAndGet(System.nanoTime() - var9);
+            STATUS_MISSES.incrementAndGet();
+            if (var11) {
+               var6.statuses.put(var7, true);
+            } else {
+               var5.incompleteStatuses.add(var7);
             }
-            return methodHandle.invokeExact(object, object2, object3, n, n2, string, string2);
-        }
-        catch (Throwable throwable) {
-            throw DetailedDetectionRegionCache.propagate(throwable);
-        }
-    }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    private static int queryHeight(Object object, Object object2, Object object3, int n, int n2, String string, String string2) {
-        long l = System.nanoTime();
-        try {
-            Integer n3 = WorldGenHeightResolver.tryHeight(object, object2, object3, n, n2, string, string2);
-            if (n3 != null) {
-                DIRECT_HEIGHT_QUERIES.incrementAndGet();
-                int n4 = n3;
-                return n4;
+            return var11;
+         }
+      }
+   }
+
+   public static Map blockingStructureReferences(ChunkAccess var0) {
+      DetailedDetectionRegionCache.Context var1 = CURRENT.get();
+      if (var1 == null) {
+         return filterBlockingStructureReferences(var0);
+      } else {
+         ChunkPos var2 = var0.getPos();
+         int var3 = var2.x;
+         int var4 = var2.z;
+         DetailedDetectionRegionCache.RegionCache var5 = region(var1.world, var1.dimension, var3 >> 5, var4 >> 5);
+         long var6 = pack(var3, var4);
+         Map var8 = var5.blockingStructures.get(var6);
+         if (var8 != null) {
+            STRUCTURE_HITS.incrementAndGet();
+            return var8;
+         } else {
+            AtomicBoolean var9 = new AtomicBoolean();
+            Map var10 = var5.blockingStructures.computeIfAbsent(var6, var2x -> {
+               var9.set(true);
+               STRUCTURE_MISSES.incrementAndGet();
+               return filterBlockingStructureReferences(var0);
+            });
+            if (!var9.get()) {
+               STRUCTURE_HITS.incrementAndGet();
             }
+
+            return var10;
+         }
+      }
+   }
+
+   public static void resetTelemetryAndCaches() {
+      HEIGHT_HITS.set(0L);
+      HEIGHT_MISSES.set(0L);
+      STATUS_HITS.set(0L);
+      STATUS_MISSES.set(0L);
+      HEIGHT_QUERY_NANOS.set(0L);
+      DIRECT_HEIGHT_QUERIES.set(0L);
+      ORIGINAL_HEIGHT_FALLBACKS.set(0L);
+      STATUS_QUERY_NANOS.set(0L);
+      STRUCTURE_HITS.set(0L);
+      STRUCTURE_MISSES.set(0L);
+      STRUCTURE_QUERY_NANOS.set(0L);
+      PREPARED_REGIONS.set(0L);
+   }
+
+   public static void clearCaches() {
+      if (ACTIVE.get() == 0) {
+         REGIONS.clear();
+      }
+   }
+
+   public static long heightHits() {
+      return HEIGHT_HITS.get();
+   }
+
+   public static long heightMisses() {
+      return HEIGHT_MISSES.get();
+   }
+
+   public static long statusHits() {
+      return STATUS_HITS.get();
+   }
+
+   public static long statusMisses() {
+      return STATUS_MISSES.get();
+   }
+
+   public static long heightQueryNanos() {
+      return HEIGHT_QUERY_NANOS.get();
+   }
+
+   public static long directHeightQueries() {
+      return DIRECT_HEIGHT_QUERIES.get();
+   }
+
+   public static long originalHeightFallbacks() {
+      return ORIGINAL_HEIGHT_FALLBACKS.get();
+   }
+
+   public static long heightTiles() {
+      long var0 = 0L;
+
+      for (DetailedDetectionRegionCache.RegionCache var3 : REGIONS.values()) {
+         var0 += (long)var3.heightTileCount();
+      }
+
+      return var0;
+   }
+
+   public static long statusQueryNanos() {
+      return STATUS_QUERY_NANOS.get();
+   }
+
+   public static long structureHits() {
+      return STRUCTURE_HITS.get();
+   }
+
+   public static long structureMisses() {
+      return STRUCTURE_MISSES.get();
+   }
+
+   public static long structureQueryNanos() {
+      return STRUCTURE_QUERY_NANOS.get();
+   }
+
+   public static long preparedRegions() {
+      return PREPARED_REGIONS.get();
+   }
+
+   public static int regionCount() {
+      return REGIONS.size();
+   }
+
+   private static int invokeHeight(Object var0, Object var1, Object var2, int var3, int var4, String var5, String var6) {
+      try {
+         MethodHandle var7 = heightMethod;
+         if (var7 == null) {
+            var7 = resolveHeightMethod();
+         }
+
+         return (int)var7.invokeExact((Object)var0, (Object)var1, (Object)var2, (int)var3, (int)var4, (String)var5, (String)var6);
+      } catch (Throwable var8) {
+         throw propagate(var8);
+      }
+   }
+
+   private static int queryHeight(Object var0, Object var1, Object var2, int var3, int var4, String var5, String var6) {
+      long var7 = System.nanoTime();
+
+      int var10;
+      try {
+         Integer var9 = WorldGenHeightResolver.tryHeight(var0, var1, var2, var3, var4, var5, var6);
+         if (var9 == null) {
             ORIGINAL_HEIGHT_FALLBACKS.incrementAndGet();
-            int n5 = DetailedDetectionRegionCache.invokeHeight(object, object2, object3, n, n2, string, string2);
-            return n5;
-        }
-        finally {
-            HEIGHT_QUERY_NANOS.addAndGet(System.nanoTime() - l);
-        }
-    }
+            return invokeHeight(var0, var1, var2, var3, var4, var5, var6);
+         }
 
-    private static boolean invokeStatus(Object object, Object object2, String string) {
-        try {
-            MethodHandle methodHandle = statusMethod;
-            if (methodHandle == null) {
-                methodHandle = DetailedDetectionRegionCache.resolveStatusMethod();
+         DIRECT_HEIGHT_QUERIES.incrementAndGet();
+         var10 = var9;
+      } finally {
+         HEIGHT_QUERY_NANOS.addAndGet(System.nanoTime() - var7);
+      }
+
+      return var10;
+   }
+
+   private static boolean invokeStatus(Object var0, Object var1, String var2) {
+      try {
+         MethodHandle var3 = statusMethod;
+         if (var3 == null) {
+            var3 = resolveStatusMethod();
+         }
+
+         return (boolean)var3.invokeExact((Object)var0, (Object)var1, (String)var2);
+      } catch (Throwable var4) {
+         throw propagate(var4);
+      }
+   }
+
+   private static Map filterBlockingStructureReferences(ChunkAccess var0) {
+      long var1 = System.nanoTime();
+
+      Map var8;
+      try {
+         Map var3 = var0.getAllReferences();
+         if (var3.isEmpty()) {
+            return Collections.emptyMap();
+         }
+
+         Iterator var4 = var3.entrySet().iterator();
+
+         Entry var6;
+         Structure var7;
+         do {
+            if (!var4.hasNext()) {
+               return Collections.emptyMap();
             }
-            return methodHandle.invokeExact(object, object2, string);
-        }
-        catch (Throwable throwable) {
-            throw DetailedDetectionRegionCache.propagate(throwable);
-        }
-    }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    private static Map filterBlockingStructureReferences(ChunkAccess chunkAccess) {
-        long l = System.nanoTime();
-        try {
-            Map map = chunkAccess.method_12179();
-            if (map.isEmpty()) {
-                Map map2 = Collections.emptyMap();
-                return map2;
-            }
-            for (Map.Entry entry : map.entrySet()) {
-                Map.Entry entry2 = entry;
-                Structure structure = (Structure)entry2.getKey();
-                if (structure.method_41616() == GenerationStep.Decoration.field_13173) continue;
-                Map map3 = Collections.singletonMap(entry2.getKey(), entry2.getValue());
-                return map3;
-            }
-            Map map4 = Collections.emptyMap();
-            return map4;
-        }
-        finally {
-            STRUCTURE_QUERY_NANOS.addAndGet(System.nanoTime() - l);
-        }
-    }
+            Object var5 = var4.next();
+            var6 = (Entry)var5;
+            var7 = (Structure)var6.getKey();
+         } while (var7.step() == Decoration.SURFACE_STRUCTURES);
 
-    private static synchronized MethodHandle resolveHeightMethod() throws ReflectiveOperationException {
-        if (heightMethod == null) {
-            Method method = DetailedDetectionRegionCache.findMethod("getHeightWorldGen", 7);
-            heightMethod = MethodHandles.lookup().unreflect(method).asType(MethodType.methodType(Integer.TYPE, Object.class, Object.class, Object.class, Integer.TYPE, Integer.TYPE, String.class, String.class));
-        }
-        return heightMethod;
-    }
+         var8 = Collections.singletonMap(var6.getKey(), var6.getValue());
+      } finally {
+         STRUCTURE_QUERY_NANOS.addAndGet(System.nanoTime() - var1);
+      }
 
-    private static synchronized MethodHandle resolveStatusMethod() throws ReflectiveOperationException {
-        if (statusMethod == null) {
-            Method method = DetailedDetectionRegionCache.findMethod("testChunkStatus", 3);
-            statusMethod = MethodHandles.lookup().unreflect(method).asType(MethodType.methodType(Boolean.TYPE, Object.class, Object.class, String.class));
-        }
-        return statusMethod;
-    }
+      return var8;
+   }
 
-    private static Method findMethod(String string, int n) throws ReflectiveOperationException {
-        Class<?> clazz = Class.forName("tannyjung.tanshugetrees_core.game.GameUtils$Space");
-        for (Method method : clazz.getDeclaredMethods()) {
-            if (!method.getName().equals(string) || method.getParameterCount() != n) continue;
-            method.setAccessible(true);
-            return method;
-        }
-        throw new NoSuchMethodException(clazz.getName() + "." + string);
-    }
+   private static synchronized MethodHandle resolveHeightMethod() throws ReflectiveOperationException {
+      if (heightMethod == null) {
+         Method var0 = findMethod("getHeightWorldGen", 7);
+         heightMethod = MethodHandles.lookup()
+            .unreflect(var0)
+            .asType(MethodType.methodType(int.class, Object.class, Object.class, Object.class, int.class, int.class, String.class, String.class));
+      }
 
-    private static RuntimeException propagate(Throwable throwable) {
-        if (throwable instanceof RuntimeException) {
-            RuntimeException runtimeException = (RuntimeException)throwable;
-            return runtimeException;
-        }
-        if (throwable instanceof Error) {
-            Error error = (Error)throwable;
-            throw error;
-        }
-        return new RuntimeException(throwable);
-    }
+      return heightMethod;
+   }
 
-    private static long pack(int n, int n2) {
-        return (long)n << 32 ^ (long)n2 & 0xFFFFFFFFL;
-    }
+   private static synchronized MethodHandle resolveStatusMethod() throws ReflectiveOperationException {
+      if (statusMethod == null) {
+         Method var0 = findMethod("testChunkStatus", 3);
+         statusMethod = MethodHandles.lookup().unreflect(var0).asType(MethodType.methodType(boolean.class, Object.class, Object.class, String.class));
+      }
 
-    private static RegionCache region(Object object, String string, int n, int n2) {
-        return REGIONS.computeIfAbsent(new RegionKey(object, string, n, n2), regionKey -> new RegionCache());
-    }
+      return statusMethod;
+   }
 
-    private static final class RegionCache {
-        private final Object lock = new Object();
-        private final Map<Long, HeightTile> oceanFloorWorldGen = new ConcurrentHashMap<Long, HeightTile>();
-        private final Map<Long, HeightTile> worldSurfaceWorldGen = new ConcurrentHashMap<Long, HeightTile>();
-        private final Map<Long, HeightTile> oceanFloorFallback = new ConcurrentHashMap<Long, HeightTile>();
-        private final Map<Long, HeightTile> worldSurfaceFallback = new ConcurrentHashMap<Long, HeightTile>();
-        private final Map<HeightKey, Integer> otherHeights = new ConcurrentHashMap<HeightKey, Integer>();
-        private final Map<StatusKey, Boolean> statuses = new ConcurrentHashMap<StatusKey, Boolean>();
-        private final Map<Long, Map> blockingStructures = new ConcurrentHashMap<Long, Map>();
+   private static Method findMethod(String var0, int var1) throws ReflectiveOperationException {
+      Class var2 = Class.forName("tannyjung.tanshugetrees_core.game.GameUtils$Space");
 
-        private RegionCache() {
-        }
+      for (Method var6 : var2.getDeclaredMethods()) {
+         if (var6.getName().equals(var0) && var6.getParameterCount() == var1) {
+            var6.setAccessible(true);
+            return var6;
+         }
+      }
 
-        private HeightTile heightTile(HeightKind heightKind, int n, int n2) {
-            Map<Long, HeightTile> map = switch (heightKind.ordinal()) {
-                default -> throw new MatchException(null, null);
-                case 0 -> this.oceanFloorWorldGen;
-                case 1 -> this.worldSurfaceWorldGen;
-                case 2 -> this.oceanFloorFallback;
-                case 3 -> this.worldSurfaceFallback;
-            };
-            return map.computeIfAbsent(DetailedDetectionRegionCache.pack(n, n2), l -> new HeightTile());
-        }
+      throw new NoSuchMethodException(var2.getName() + "." + var0);
+   }
 
-        private int heightTileCount() {
-            return this.oceanFloorWorldGen.size() + this.worldSurfaceWorldGen.size() + this.oceanFloorFallback.size() + this.worldSurfaceFallback.size();
-        }
-    }
+   private static RuntimeException propagate(Throwable var0) {
+      if (var0 instanceof RuntimeException) {
+         return (RuntimeException)var0;
+      } else if (var0 instanceof Error var1) {
+         throw var1;
+      } else {
+         return new RuntimeException(var0);
+      }
+   }
 
-    private record Context(Object world, String dimension, RegionCache lockCache, Set<StatusKey> incompleteStatuses) {
-    }
+   private static long pack(int var0, int var1) {
+      return (long)var0 << 32 ^ (long)var1 & 4294967295L;
+   }
 
-    private static enum HeightKind {
-        OCEAN_FLOOR_WORLD_GEN,
-        WORLD_SURFACE_WORLD_GEN,
-        OCEAN_FLOOR_FALLBACK,
-        WORLD_SURFACE_FALLBACK;
+   private static DetailedDetectionRegionCache.RegionCache region(Object var0, String var1, int var2, int var3) {
+      return REGIONS.computeIfAbsent(
+         new DetailedDetectionRegionCache.RegionKey(var0, var1, var2, var3), var0x -> new DetailedDetectionRegionCache.RegionCache()
+      );
+   }
 
+   private static record Context(
+      Object world, String dimension, DetailedDetectionRegionCache.RegionCache lockCache, Set<DetailedDetectionRegionCache.StatusKey> incompleteStatuses
+   ) {
+   }
 
-        private static HeightKind of(String string, String string2) {
-            if (DetailedDetectionRegionCache.OCEAN_FLOOR.equals(string) && DetailedDetectionRegionCache.OCEAN_FLOOR.equals(string2)) {
-                return OCEAN_FLOOR_WORLD_GEN;
-            }
-            if (DetailedDetectionRegionCache.WORLD_SURFACE.equals(string) && DetailedDetectionRegionCache.WORLD_SURFACE.equals(string2)) {
-                return WORLD_SURFACE_WORLD_GEN;
-            }
-            if ("OCEAN_FLOOR".equals(string) && DetailedDetectionRegionCache.OCEAN_FLOOR.equals(string2)) {
-                return OCEAN_FLOOR_FALLBACK;
-            }
-            if ("WORLD_SURFACE".equals(string) && DetailedDetectionRegionCache.WORLD_SURFACE.equals(string2)) {
-                return WORLD_SURFACE_FALLBACK;
-            }
-            return null;
-        }
-    }
+   private static record HeightKey(long coordinate, String primaryType, String fallbackType) {
+   }
 
-    private static final class HeightTile {
-        private static final int EMPTY = Integer.MIN_VALUE;
-        private final int[] heights = new int[256];
+   private static enum HeightKind {
+      OCEAN_FLOOR_WORLD_GEN,
+      WORLD_SURFACE_WORLD_GEN,
+      OCEAN_FLOOR_FALLBACK,
+      WORLD_SURFACE_FALLBACK;
 
-        private HeightTile() {
-            Arrays.fill(this.heights, Integer.MIN_VALUE);
-        }
+      private static DetailedDetectionRegionCache.HeightKind of(String var0, String var1) {
+         if ("OCEAN_FLOOR_WG".equals(var0) && "OCEAN_FLOOR_WG".equals(var1)) {
+            return OCEAN_FLOOR_WORLD_GEN;
+         } else if ("WORLD_SURFACE_WG".equals(var0) && "WORLD_SURFACE_WG".equals(var1)) {
+            return WORLD_SURFACE_WORLD_GEN;
+         } else if ("OCEAN_FLOOR".equals(var0) && "OCEAN_FLOOR_WG".equals(var1)) {
+            return OCEAN_FLOOR_FALLBACK;
+         } else {
+            return "WORLD_SURFACE".equals(var0) && "WORLD_SURFACE_WG".equals(var1) ? WORLD_SURFACE_FALLBACK : null;
+         }
+      }
+   }
 
-        private Integer get(int n) {
-            int n2 = this.heights[n];
-            return n2 == Integer.MIN_VALUE ? null : Integer.valueOf(n2);
-        }
+   private static final class HeightTile {
+      private static final int EMPTY = Integer.MIN_VALUE;
+      private final int[] heights = new int[256];
 
-        private void put(int n, int n2) {
-            this.heights[n] = n2;
-        }
-    }
+      private HeightTile() {
+         Arrays.fill(this.heights, Integer.MIN_VALUE);
+      }
 
-    private record HeightKey(long coordinate, String primaryType, String fallbackType) {
-    }
+      private Integer get(int var1) {
+         int var2 = this.heights[var1];
+         return var2 == Integer.MIN_VALUE ? null : var2;
+      }
 
-    private record StatusKey(int chunkX, int chunkZ, String status) {
-    }
+      private void put(int var1, int var2) {
+         this.heights[var1] = var2;
+      }
+   }
 
-    private static final class RegionKey {
-        private final Object world;
-        private final String dimension;
-        private final int regionX;
-        private final int regionZ;
-        private final int hash;
+   private static final class RegionCache {
+      private final Object lock = new Object();
+      private final Map<Long, DetailedDetectionRegionCache.HeightTile> oceanFloorWorldGen = new ConcurrentHashMap<>();
+      private final Map<Long, DetailedDetectionRegionCache.HeightTile> worldSurfaceWorldGen = new ConcurrentHashMap<>();
+      private final Map<Long, DetailedDetectionRegionCache.HeightTile> oceanFloorFallback = new ConcurrentHashMap<>();
+      private final Map<Long, DetailedDetectionRegionCache.HeightTile> worldSurfaceFallback = new ConcurrentHashMap<>();
+      private final Map<DetailedDetectionRegionCache.HeightKey, Integer> otherHeights = new ConcurrentHashMap<>();
+      private final Map<DetailedDetectionRegionCache.StatusKey, Boolean> statuses = new ConcurrentHashMap<>();
+      private final Map<Long, Map> blockingStructures = new ConcurrentHashMap<>();
 
-        private RegionKey(Object object, String string, int n, int n2) {
-            this.world = object;
-            this.dimension = string;
-            this.regionX = n;
-            this.regionZ = n2;
-            this.hash = ((System.identityHashCode(object) * 31 + string.hashCode()) * 31 + n) * 31 + n2;
-        }
+      private DetailedDetectionRegionCache.HeightTile heightTile(DetailedDetectionRegionCache.HeightKind var1, int var2, int var3) {
+         Map var4 = switch (var1) {
+            case OCEAN_FLOOR_WORLD_GEN -> this.oceanFloorWorldGen;
+            case WORLD_SURFACE_WORLD_GEN -> this.worldSurfaceWorldGen;
+            case OCEAN_FLOOR_FALLBACK -> this.oceanFloorFallback;
+            case WORLD_SURFACE_FALLBACK -> this.worldSurfaceFallback;
+         };
+         return ((java.util.concurrent.ConcurrentHashMap<Long, DetailedDetectionRegionCache.HeightTile>)(Object)var4).computeIfAbsent(DetailedDetectionRegionCache.pack(var2, var3), var0 -> new DetailedDetectionRegionCache.HeightTile());
+      }
 
-        public boolean equals(Object object) {
-            if (this == object) {
-                return true;
-            }
-            if (!(object instanceof RegionKey)) {
-                return false;
-            }
-            RegionKey regionKey = (RegionKey)object;
-            return this.world == regionKey.world && this.regionX == regionKey.regionX && this.regionZ == regionKey.regionZ && this.dimension.equals(regionKey.dimension);
-        }
+      private int heightTileCount() {
+         return this.oceanFloorWorldGen.size() + this.worldSurfaceWorldGen.size() + this.oceanFloorFallback.size() + this.worldSurfaceFallback.size();
+      }
+   }
 
-        public int hashCode() {
-            return this.hash;
-        }
-    }
+   private static final class RegionKey {
+      private final Object world;
+      private final String dimension;
+      private final int regionX;
+      private final int regionZ;
+      private final int hash;
+
+      private RegionKey(Object var1, String var2, int var3, int var4) {
+         this.world = var1;
+         this.dimension = var2;
+         this.regionX = var3;
+         this.regionZ = var4;
+         this.hash = ((System.identityHashCode(var1) * 31 + var2.hashCode()) * 31 + var3) * 31 + var4;
+      }
+
+      @Override
+      public boolean equals(Object var1) {
+         if (this == var1) {
+            return true;
+         } else {
+            return !(var1 instanceof DetailedDetectionRegionCache.RegionKey var2)
+               ? false
+               : this.world == var2.world && this.regionX == var2.regionX && this.regionZ == var2.regionZ && this.dimension.equals(var2.dimension);
+         }
+      }
+
+      @Override
+      public int hashCode() {
+         return this.hash;
+      }
+   }
+
+   private static record StatusKey(int chunkX, int chunkZ, String status) {
+   }
 }
-

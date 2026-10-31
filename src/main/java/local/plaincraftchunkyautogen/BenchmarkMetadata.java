@@ -1,112 +1,123 @@
-/*
- * Decompiled with CFR 0.152.
- */
 package local.plaincraftchunkyautogen;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Optional;
 import java.util.stream.Stream;
-import local.plaincraftchunkyautogen.DiagnosticLog;
 
 public final class BenchmarkMetadata {
-    private BenchmarkMetadata() {
-    }
+   private BenchmarkMetadata() {
+   }
 
-    public static void logTask(Object object) {
-        try {
-            Field field = object.getClass().getDeclaredField("selection");
-            field.setAccessible(true);
-            Object object2 = field.get(object);
-            Object object3 = BenchmarkMetadata.invoke(object2, "world");
-            Optional<Path> optional = BenchmarkMetadata.castOptional(BenchmarkMetadata.invoke(object3, "getRegionDirectory"));
-            DirectoryStats directoryStats = BenchmarkMetadata.directoryStats(optional);
-            long l = BenchmarkMetadata.readSeed(object3);
-            DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Benchmark metadata: world=%s, dimension=%s, seed=%d, center=%.1f,%.1f, radius=%.1f,%.1f, shape=%s, regionFiles=%d, regionBytes=%d, startupMarker=%s, cold=%s.", BenchmarkMetadata.invoke(object3, "getName"), BenchmarkMetadata.invoke(object3, "getKey"), l, BenchmarkMetadata.number(BenchmarkMetadata.invoke(object2, "centerX")), BenchmarkMetadata.number(BenchmarkMetadata.invoke(object2, "centerZ")), BenchmarkMetadata.number(BenchmarkMetadata.invoke(object2, "radiusX")), BenchmarkMetadata.number(BenchmarkMetadata.invoke(object2, "radiusZ")), BenchmarkMetadata.invoke(object2, "shape"), directoryStats.files(), directoryStats.bytes(), directoryStats.startupMarker(), directoryStats.files() == 0L);
-        }
-        catch (Throwable throwable) {
-            DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Benchmark metadata unavailable: %s: %s.", throwable.getClass().getSimpleName(), String.valueOf(throwable.getMessage()));
-        }
-    }
+   public static void logTask(Object var0) {
+      try {
+         Field var1 = var0.getClass().getDeclaredField("selection");
+         var1.setAccessible(true);
+         Object var2 = var1.get(var0);
+         Object var3 = invoke(var2, "world");
+         Optional var4 = castOptional(invoke(var3, "getRegionDirectory"));
+         BenchmarkMetadata.DirectoryStats var5 = directoryStats(var4);
+         long var6 = readSeed(var3);
+         DiagnosticLog.infof(
+            "[PlainCraft Chunky AutoGen] Benchmark metadata: world=%s, dimension=%s, seed=%d, center=%.1f,%.1f, radius=%.1f,%.1f, shape=%s, regionFiles=%d, regionBytes=%d, startupMarker=%s, cold=%s.",
+            invoke(var3, "getName"),
+            invoke(var3, "getKey"),
+            var6,
+            number(invoke(var2, "centerX")),
+            number(invoke(var2, "centerZ")),
+            number(invoke(var2, "radiusX")),
+            number(invoke(var2, "radiusZ")),
+            invoke(var2, "shape"),
+            var5.files(),
+            var5.bytes(),
+            var5.startupMarker(),
+            var5.files() == 0L
+         );
+      } catch (Throwable var8) {
+         DiagnosticLog.infof(
+            "[PlainCraft Chunky AutoGen] Benchmark metadata unavailable: %s: %s.", var8.getClass().getSimpleName(), String.valueOf(var8.getMessage())
+         );
+      }
+   }
 
-    public static String dimensionOf(Object object) {
-        if (object == null) {
+   public static String dimensionOf(Object var0) {
+      if (var0 == null) {
+         return null;
+      } else {
+         try {
+            Field var1 = var0.getClass().getDeclaredField("selection");
+            var1.setAccessible(true);
+            Object var2 = var1.get(var0);
+            Object var3 = invoke(var2, "world");
+            Object var4 = invoke(var3, "getKey");
+            return resourceKeyId(var4);
+         } catch (Throwable var5) {
             return null;
-        }
-        try {
-            Field field = object.getClass().getDeclaredField("selection");
-            field.setAccessible(true);
-            Object object2 = field.get(object);
-            Object object3 = BenchmarkMetadata.invoke(object2, "world");
-            Object object4 = BenchmarkMetadata.invoke(object3, "getKey");
-            return BenchmarkMetadata.resourceKeyId(object4);
-        }
-        catch (Throwable throwable) {
-            return null;
-        }
-    }
+         }
+      }
+   }
 
-    private static String resourceKeyId(Object object) {
-        if (object == null) {
-            return null;
-        }
-        try {
-            Method method = object.getClass().getMethod("method_29177", new Class[0]);
-            Object object2 = method.invoke(object, new Object[0]);
-            return String.valueOf(object2);
-        }
-        catch (Throwable throwable) {
-            return String.valueOf(object);
-        }
-    }
+   private static String resourceKeyId(Object var0) {
+      if (var0 == null) {
+         return null;
+      } else {
+         try {
+            Method var1 = var0.getClass().getMethod("method_29177");
+            Object var2 = var1.invoke(var0);
+            return String.valueOf(var2);
+         } catch (Throwable var3) {
+            return String.valueOf(var0);
+         }
+      }
+   }
 
-    private static long readSeed(Object object) {
-        try {
-            Object object2 = BenchmarkMetadata.invoke(object, "getWorld");
-            Method method = object2.getClass().getMethod("method_8412", new Class[0]);
-            return ((Number)method.invoke(object2, new Object[0])).longValue();
-        }
-        catch (Throwable throwable) {
-            return Long.MIN_VALUE;
-        }
-    }
+   private static long readSeed(Object var0) {
+      try {
+         Object var1 = invoke(var0, "getWorld");
+         Method var2 = var1.getClass().getMethod("method_8412");
+         return ((Number)var2.invoke(var1)).longValue();
+      } catch (Throwable var3) {
+         return Long.MIN_VALUE;
+      }
+   }
 
-    private static Object invoke(Object object, String string) throws ReflectiveOperationException {
-        return object.getClass().getMethod(string, new Class[0]).invoke(object, new Object[0]);
-    }
+   private static Object invoke(Object var0, String var1) throws ReflectiveOperationException {
+      return var0.getClass().getMethod(var1).invoke(var0);
+   }
 
-    private static double number(Object object) {
-        return ((Number)object).doubleValue();
-    }
+   private static double number(Object var0) {
+      return ((Number)var0).doubleValue();
+   }
 
-    private static Optional<Path> castOptional(Object object) {
-        return (Optional)object;
-    }
+   private static Optional<Path> castOptional(Object var0) {
+      return (Optional<Path>)var0;
+   }
 
-    private static DirectoryStats directoryStats(Optional<Path> optional) {
-        if (optional.isEmpty() || !Files.isDirectory(optional.get(), new LinkOption[0])) {
-            return new DirectoryStats(0L, 0L, false);
-        }
-        boolean bl = Files.exists(optional.get().getParent().resolve("plaincraft-chunky-autogen-startup.properties"), new LinkOption[0]);
-        long l = 0L;
-        long l2 = 0L;
-        try (Stream<Path> stream = Files.list(optional.get());){
-            for (Path path : stream.toList()) {
-                if (!Files.isRegularFile(path, new LinkOption[0])) continue;
-                ++l;
-                l2 += Files.size(path);
+   private static BenchmarkMetadata.DirectoryStats directoryStats(Optional<Path> var0) {
+      if (!var0.isEmpty() && Files.isDirectory((Path)var0.get())) {
+         boolean var1 = Files.exists(((Path)var0.get()).getParent().resolve("plaincraft-chunky-autogen-startup.properties"));
+         long var2 = 0L;
+         long var4 = 0L;
+
+         try (Stream var6 = Files.list((Path)var0.get())) {
+            for (Path var8 : (java.util.List<Path>)(Object)var6.toList()) {
+               if (Files.isRegularFile(var8)) {
+                  var2++;
+                  var4 += Files.size(var8);
+               }
             }
-        }
-        catch (Throwable throwable) {
-            return new DirectoryStats(-1L, -1L, bl);
-        }
-        return new DirectoryStats(l, l2, bl);
-    }
+         } catch (Throwable var11) {
+            return new BenchmarkMetadata.DirectoryStats(-1L, -1L, var1);
+         }
 
-    private record DirectoryStats(long files, long bytes, boolean startupMarker) {
-    }
+         return new BenchmarkMetadata.DirectoryStats(var2, var4, var1);
+      } else {
+         return new BenchmarkMetadata.DirectoryStats(0L, 0L, false);
+      }
+   }
+
+   private static record DirectoryStats(long files, long bytes, boolean startupMarker) {
+   }
 }
-

@@ -1,27 +1,23 @@
-/*
- * Decompiled with CFR 0.152.
- */
 package local.plaincraftchunkyautogen;
 
 import java.util.IdentityHashMap;
 import java.util.Map;
 
 public final class StartupTaskScheduleState {
-    private static final Map<Object, Boolean> DEFERRED_STARTUPS = new IdentityHashMap<Object, Boolean>();
+   private static final Map<Object, Boolean> DEFERRED_STARTUPS = new IdentityHashMap<>();
 
-    private StartupTaskScheduleState() {
-    }
+   private StartupTaskScheduleState() {
+   }
 
-    public static synchronized void deferStartup(Object object) {
-        DEFERRED_STARTUPS.put(object, Boolean.TRUE);
-    }
+   public static synchronized void deferStartup(Object var0) {
+      DEFERRED_STARTUPS.put(var0, Boolean.TRUE);
+   }
 
-    public static synchronized boolean isStartupDeferred(Object object) {
-        return DEFERRED_STARTUPS.containsKey(object);
-    }
+   public static synchronized boolean isStartupDeferred(Object var0) {
+      return DEFERRED_STARTUPS.containsKey(var0);
+   }
 
-    public static synchronized boolean consumeStartupDeferred(Object object) {
-        return DEFERRED_STARTUPS.remove(object) != null;
-    }
+   public static synchronized boolean consumeStartupDeferred(Object var0) {
+      return DEFERRED_STARTUPS.remove(var0) != null;
+   }
 }
-

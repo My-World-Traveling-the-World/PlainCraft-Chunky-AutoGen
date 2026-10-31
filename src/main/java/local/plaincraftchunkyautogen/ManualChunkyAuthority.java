@@ -1,6 +1,3 @@
-/*
- * Decompiled with CFR 0.152.
- */
 package local.plaincraftchunkyautogen;
 
 import java.io.BufferedReader;
@@ -11,92 +8,83 @@ import java.nio.file.Path;
 import java.util.Properties;
 
 public final class ManualChunkyAuthority {
-    private static final Path CONFIG_PATH = Path.of("config", "plaincraft-chunky-autogen.properties");
+   private static final Path CONFIG_PATH = Path.of("config", "plaincraft-chunky-autogen.properties");
 
-    private ManualChunkyAuthority() {
-    }
+   private ManualChunkyAuthority() {
+   }
 
-    public static int resolveProfileFromDisk(int n) {
-        Properties properties = new Properties();
-        try (BufferedReader bufferedReader = Files.newBufferedReader(CONFIG_PATH, StandardCharsets.UTF_8);){
-            properties.load(bufferedReader);
-        }
-        catch (IOException iOException) {
-            System.err.println("[PlainCraft Chunky AutoGen] Failed to read server authority settings; using Chunky default concurrency.");
-            return 0;
-        }
-        int n2 = ManualChunkyAuthority.resolveProfile(properties, n);
-        System.out.println("[PlainCraft Chunky AutoGen] Manual profile resolved by server: profile=" + ManualChunkyAuthority.profileName(n) + ", workingCount=" + String.valueOf(n2 > 0 ? Integer.valueOf(n2) : "chunky-default"));
-        return n2;
-    }
+   public static int resolveProfileFromDisk(int var0) {
+      Properties var1 = new Properties();
 
-    static int resolveProfile(Properties properties, int n) {
-        int n2;
-        int n3 = ManualChunkyAuthority.getInt(properties, "steadyWorkingCount", 0);
-        int n4 = ManualChunkyAuthority.getInt(properties, "chunkyHardMaxWorkingCount", Math.max(n3, n2 = ManualChunkyAuthority.getInt(properties, "startupWorkingCount", n3)));
-        if (n4 > 0) {
-            n3 = ManualChunkyAuthority.clampToMaximum(n3, n4);
-            n2 = ManualChunkyAuthority.clampToMaximum(n2, n4);
-        }
-        return switch (ManualChunkyAuthority.normalizeProfile(n)) {
-            case 0 -> {
-                if (n4 > 0) {
-                    yield n4;
-                }
-                yield Math.max(n3, n2);
-            }
-            case 1 -> n3;
-            case 2 -> {
-                if (n2 > 0) {
-                    yield n2;
-                }
-                yield n3;
-            }
-            default -> n4 > 0 ? n4 : Math.max(n3, n2);
-        };
-    }
+      try (BufferedReader var2 = Files.newBufferedReader(CONFIG_PATH, StandardCharsets.UTF_8)) {
+         var1.load(var2);
+      } catch (IOException var7) {
+         System.err.println("[PlainCraft Chunky AutoGen] Failed to read server authority settings; using Chunky default concurrency.");
+         return 0;
+      }
 
-    public static int encodeLegacyWorkingCount(int n) {
-        return 0;
-    }
+      int var8 = resolveProfile(var1, var0);
+      System.out
+         .println(
+            "[PlainCraft Chunky AutoGen] Manual profile resolved by server: profile="
+               + profileName(var0)
+               + ", workingCount="
+               + (var8 > 0 ? var8 : "chunky-default")
+         );
+      return var8;
+   }
 
-    static String profileName(int n) {
-        return switch (ManualChunkyAuthority.normalizeProfile(n)) {
-            case 0 -> "auto";
-            case 1 -> "playable";
-            case 2 -> "fast";
-            default -> "aggressive";
-        };
-    }
+   static int resolveProfile(Properties var0, int var1) {
+      int var2 = getInt(var0, "steadyWorkingCount", 0);
+      int var3 = getInt(var0, "startupWorkingCount", var2);
+      int var4 = getInt(var0, "chunkyHardMaxWorkingCount", Math.max(var2, var3));
+      if (var4 > 0) {
+         var2 = clampToMaximum(var2, var4);
+         var3 = clampToMaximum(var3, var4);
+      }
+      return switch (normalizeProfile(var1)) {
+         case 0 -> var4 > 0 ? var4 : Math.max(var2, var3);
+         case 1 -> var2;
+         case 2 -> var3 > 0 ? var3 : var2;
+         default -> var4 > 0 ? var4 : Math.max(var2, var3);
+      };
+   }
 
-    private static int normalizeProfile(int n) {
-        if (n <= 0) {
-            return 0;
-        }
-        if (n == 1) {
-            return 1;
-        }
-        return Math.min(3, n);
-    }
+   public static int encodeLegacyWorkingCount(int var0) {
+      return 0;
+   }
 
-    private static int clampToMaximum(int n, int n2) {
-        if (n <= 0) {
-            return 0;
-        }
-        return Math.min(n, n2);
-    }
+   static String profileName(int var0) {
+      return switch (normalizeProfile(var0)) {
+         case 0 -> "auto";
+         case 1 -> "playable";
+         case 2 -> "fast";
+         default -> "aggressive";
+      };
+   }
 
-    private static int getInt(Properties properties, String string, int n) {
-        String string2 = properties.getProperty(string);
-        if (string2 == null) {
-            return n;
-        }
-        try {
-            return Math.max(0, Math.min(2048, Integer.parseInt(string2.trim())));
-        }
-        catch (NumberFormatException numberFormatException) {
-            return n;
-        }
-    }
+   private static int normalizeProfile(int var0) {
+      if (var0 <= 0) {
+         return 0;
+      } else {
+         return var0 == 1 ? 1 : Math.min(3, var0);
+      }
+   }
+
+   private static int clampToMaximum(int var0, int var1) {
+      return var0 <= 0 ? 0 : Math.min(var0, var1);
+   }
+
+   private static int getInt(Properties var0, String var1, int var2) {
+      String var3 = var0.getProperty(var1);
+      if (var3 == null) {
+         return var2;
+      } else {
+         try {
+            return Math.max(0, Math.min(2048, Integer.parseInt(var3.trim())));
+         } catch (NumberFormatException var5) {
+            return var2;
+         }
+      }
+   }
 }
-

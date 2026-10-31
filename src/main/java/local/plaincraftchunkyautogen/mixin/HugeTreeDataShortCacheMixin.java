@@ -1,15 +1,3 @@
-/*
- * Decompiled with CFR 0.152.
- * 
- * Could not load the following classes:
- *  org.spongepowered.asm.mixin.Final
- *  org.spongepowered.asm.mixin.Mixin
- *  org.spongepowered.asm.mixin.Pseudo
- *  org.spongepowered.asm.mixin.Shadow
- *  org.spongepowered.asm.mixin.injection.At
- *  org.spongepowered.asm.mixin.injection.Inject
- *  org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable
- */
 package local.plaincraftchunkyautogen.mixin;
 
 import java.util.Map;
@@ -23,15 +11,25 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Pseudo
-@Mixin(targets={"tannyjung.tanshugetrees_core.outside.CacheManager$DataShort"}, remap=false)
+@Mixin(
+   targets = {"tannyjung.tanshugetrees_core.outside.CacheManager$DataShort"},
+   remap = false
+)
 public abstract class HugeTreeDataShortCacheMixin {
-    @Shadow(remap=false)
-    @Final
-    private static Object lock_array;
+   @Shadow(
+      remap = false
+   )
+   @Final
+   private static Object lock_array;
 
-    @Inject(method={"getArray"}, at={@At(value="RETURN")}, cancellable=true, remap=false, require=0)
-    private static void plaincraft$synchronizeArrayReads(String string, CallbackInfoReturnable<Map<String, short[]>> callbackInfoReturnable) {
-        callbackInfoReturnable.setReturnValue(SynchronizedCacheMapView.wrap((Map)callbackInfoReturnable.getReturnValue(), lock_array));
-    }
+   @Inject(
+      method = {"getArray"},
+      at = {@At("RETURN")},
+      cancellable = true,
+      remap = false,
+      require = 0
+   )
+   private static void plaincraft$synchronizeArrayReads(String var0, CallbackInfoReturnable<Map<String, short[]>> var1) {
+      var1.setReturnValue(SynchronizedCacheMapView.wrap((Map)var1.getReturnValue(), lock_array));
+   }
 }
-

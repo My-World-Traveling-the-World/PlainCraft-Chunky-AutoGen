@@ -1,6 +1,3 @@
-/*
- * Decompiled with CFR 0.152.
- */
 package local.plaincraftchunkyautogen;
 
 import java.util.Map;
@@ -8,49 +5,41 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class HugeTreeBiomeIndex {
-    private static final ConcurrentHashMap<String, Set<String>> ENABLED_BY_BIOME = new ConcurrentHashMap();
-    private static volatile int configFingerprint;
-    private static volatile Map<String, Map<String, String>> lastConfigReference;
+   private static final ConcurrentHashMap<String, Set<String>> ENABLED_BY_BIOME = new ConcurrentHashMap<>();
+   private static volatile int configFingerprint;
+   private static volatile Map<String, Map<String, String>> lastConfigReference;
 
-    private HugeTreeBiomeIndex() {
-    }
+   private HugeTreeBiomeIndex() {
+   }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    public static void observeConfig(Map<String, Map<String, String>> map) {
-        if (map == lastConfigReference) {
-            return;
-        }
-        int n = map.hashCode();
-        if (n == configFingerprint) {
-            lastConfigReference = map;
-            return;
-        }
-        Class<HugeTreeBiomeIndex> clazz = HugeTreeBiomeIndex.class;
-        synchronized (HugeTreeBiomeIndex.class) {
-            if (n != configFingerprint) {
-                ENABLED_BY_BIOME.clear();
-                configFingerprint = n;
-                lastConfigReference = map;
+   public static void observeConfig(Map<String, Map<String, String>> var0) {
+      if (var0 != lastConfigReference) {
+         int var1 = var0.hashCode();
+         if (var1 == configFingerprint) {
+            lastConfigReference = var0;
+         } else {
+            synchronized (HugeTreeBiomeIndex.class) {
+               if (var1 != configFingerprint) {
+                  ENABLED_BY_BIOME.clear();
+                  configFingerprint = var1;
+                  lastConfigReference = var0;
+               }
             }
-            // ** MonitorExit[var2_2] (shouldn't be in output)
-            return;
-        }
-    }
+         }
+      }
+   }
 
-    public static Map<String, Set<String>> index(String string) {
-        return "set_tree".equals(string) ? ENABLED_BY_BIOME : new ConcurrentHashMap();
-    }
+   public static Map<String, Set<String>> index(String var0) {
+      return "set_tree".equals(var0) ? ENABLED_BY_BIOME : new ConcurrentHashMap<>();
+   }
 
-    public static void store(String string, String string2, Set<String> set) {
-        if ("set_tree".equals(string) && string2 != null && set != null) {
-            ENABLED_BY_BIOME.putIfAbsent(string2, Set.copyOf(set));
-        }
-    }
+   public static void store(String var0, String var1, Set<String> var2) {
+      if ("set_tree".equals(var0) && var1 != null && var2 != null) {
+         ENABLED_BY_BIOME.putIfAbsent(var1, Set.copyOf(var2));
+      }
+   }
 
-    public static int size() {
-        return ENABLED_BY_BIOME.size();
-    }
+   public static int size() {
+      return ENABLED_BY_BIOME.size();
+   }
 }
-

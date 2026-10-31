@@ -1,418 +1,628 @@
-/*
- * 跨会话「已生成区块」落盘索引。
- *
- * 背景：Chunky AutoGen 的 FabricWorld.isChunkGenerated 快路径有一条内存位图，
- * 跨会话会清空，于是重启后每一轮都要重新问一遍「这个区块生成过没有」，
- * 白白浪费调度时间。本索引把「已确认生成」的区块按 region 时间戳落盘到
- * <存档>/data/plaincraft-chunky-autogen/generated-chunks.bin，下次启动直接回答，
- * 命中后 Chunky 可以立即跳过这些区块。
- *
- * 失效保护（三条都命中才采用）：
- *   ① magic 正确；② schema 版本一致；③ 存档种子一致。
- * 另外每个 region 带时间戳：region 文件被改动过（时间戳变化）就整体作废该 region，
- * 避免用过期记录回答。
- *
- * 开关：config/plaincraft-chunky-autogen.properties 的 chunkyGeneratedIndexEnabled；
- * 若 forceLoadExistingChunks=true 则强制关闭（那份配置语义要求真正遍历世界）。
- */
 package local.plaincraftchunkyautogen;
 
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Map;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.Optional;
 import java.util.Properties;
+import java.util.Map.Entry;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.GZIPInputStream;
 
 public final class ChunkyGeneratedIndex {
+   private static final ConcurrentHashMap<Long, Long> CONFIRMED = new ConcurrentHashMap<>();
+   private static final ConcurrentHashMap<String, Long> REGION_STAMPS = new ConcurrentHashMap<>();
+   private static final AtomicLong HITS = new AtomicLong();
+   private static final AtomicLong MISSES = new AtomicLong();
+   private static final AtomicLong STALE_INVALIDATIONS = new AtomicLong();
+   private static final AtomicLong SAVES = new AtomicLong();
+   private static final AtomicLong SERVED_FROM_DISK = new AtomicLong();
+   private static volatile boolean enabled = true;
+   private static volatile boolean configured;
+   private static volatile Path regionRoot;
+   private static volatile Path indexFile;
+   private static volatile long worldSeed;
+   private static volatile boolean fastPathSeen;
+   private static volatile Object pendingWorld;
+   private static final AtomicLong CONFIRMED_COUNT = new AtomicLong();
+   private static volatile boolean confirmUnboundNoted;
+   private static final long PENDING_STAMP = 0L;
+   private static final int INDEX_SCHEMA = 1;
+   private static final byte[] INDEX_MAGIC = new byte[]{80, 67, 71, 88};
 
-    /** 区块坐标 -> 确认时间戳（0 表示仅内存确认，尚未落盘）。 */
-    private static final ConcurrentHashMap<Long, Long> CONFIRMED = new ConcurrentHashMap<>();
-    /** region 键 -> 该 region 文件最后修改时间，用来判断记录是否过期。 */
-    private static final ConcurrentHashMap<String, Long> REGION_STAMPS = new ConcurrentHashMap<>();
-    private static final AtomicLong HITS = new AtomicLong();
-    private static final AtomicLong MISSES = new AtomicLong();
-    private static final AtomicLong STALE_INVALIDATIONS = new AtomicLong();
-    private static final AtomicLong SAVES = new AtomicLong();
-    private static final AtomicLong SERVED_FROM_DISK = new AtomicLong();
-    private static final AtomicLong CONFIRMED_COUNT = new AtomicLong();
+   public static void noteFastPathInvocation() {
+      if (!fastPathSeen) {
+         fastPathSeen = true;
+         System.out.println("[PlainCraft Chunky AutoGen] Generated-chunk index: first isChunkGenerated invocation observed; indexActive=" + active() + ".");
+      }
+   }
 
-    private static volatile boolean enabled;
-    private static volatile boolean configured;
-    private static volatile Path regionRoot;
-    private static volatile Path indexFile;
-    private static volatile long worldSeed;
-    private static volatile boolean fastPathSeen;
-    private static volatile Object pendingWorld;
-    private static volatile boolean confirmUnboundNoted;
+   private ChunkyGeneratedIndex() {
+   }
 
-    /** 记录尚未落盘时使用的时间戳占位（落盘时统一改写为真实时间）。 */
-    private static final long PENDING_STAMP = 0L;
-    private static final int INDEX_SCHEMA = 1;
-    private static final byte[] INDEX_MAGIC = {'P', 'C', 'G', 'I'};
-
-    private ChunkyGeneratedIndex() {
-    }
-
-    public static void noteFastPathInvocation() {
-        fastPathSeen = true;
-    }
-
-    private static boolean active() {
-        if (!configured) {
-            synchronized (ChunkyGeneratedIndex.class) {
-                if (!configured) {
-                    enabled = readEnabledFromConfig();
-                    configured = true;
-                }
+   private static boolean active() {
+      if (!configured) {
+         synchronized (ChunkyGeneratedIndex.class) {
+            if (!configured) {
+               enabled = readEnabledFromConfig();
+               configured = true;
             }
-        }
-        return enabled;
-    }
+         }
+      }
 
-    private static boolean readEnabledFromConfig() {
-        Path path = Path.of("config", "plaincraft-chunky-autogen.properties");
-        if (!Files.isRegularFile(path)) return true;
-        Properties properties = new Properties();
-        try (var reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
-            properties.load(reader);
-        } catch (IOException ignored) {
-            return true;
-        }
-        // forceLoadExistingChunks=true 语义上要求真正遍历世界，索引会掩盖未生成的区块。
-        if (Boolean.parseBoolean(properties.getProperty("forceLoadExistingChunks", "false"))) {
-            System.out.println("[PlainCraft Chunky AutoGen] Generated-chunk index disabled: forceLoadExistingChunks=true.");
-            return false;
-        }
-        if (!Boolean.parseBoolean(properties.getProperty("chunkyGeneratedIndexEnabled", "true"))) {
+      return enabled;
+   }
+
+   private static boolean readEnabledFromConfig() {
+      Properties var0 = new Properties();
+      Path var1 = Path.of("config", "plaincraft-chunky-autogen.properties");
+      if (Files.isRegularFile(var1)) {
+         try (BufferedReader var2 = Files.newBufferedReader(var1, StandardCharsets.UTF_8)) {
+            var0.load(var2);
+         } catch (IOException var7) {
+         }
+      }
+
+      if (Boolean.parseBoolean(var0.getProperty("forceLoadExistingChunks", "false"))) {
+         System.out.println("[PlainCraft Chunky AutoGen] Generated-chunk index disabled: forceLoadExistingChunks=true.");
+         return false;
+      } else {
+         boolean var8 = Boolean.parseBoolean(var0.getProperty("chunkyGeneratedIndexEnabled", "true"));
+         if (!var8) {
             System.out.println("[PlainCraft Chunky AutoGen] Generated-chunk index disabled by config.");
-            return false;
-        }
-        return true;
-    }
+         }
 
-    public static void bindWorld(Path worldRoot) {
-        if (worldRoot == null) return;
-        Path region = worldRoot.resolve("region");
-        Path data = worldRoot.resolve("data").resolve("plaincraft-chunky-autogen");
-        regionRoot = region;
-        indexFile = data.resolve("generated-chunks.bin");
-        worldSeed = readSeedFromLevelDat(worldRoot.resolve("level.dat"));
-        loadFromDisk();
-    }
+         return var8;
+      }
+   }
 
-    public static void bindWorldFromChunkyWorld(Object world) {
-        if (world == null || regionRoot != null) return;
-        Path resolved = resolveViaServerLevel(world);
-        if (resolved != null) {
-            bindWorld(resolved);
-        }
-    }
+   public static void bindWorld(Path var0) {
+      if (var0 != null && Files.isDirectory(var0)) {
+         regionRoot = var0;
+      }
+   }
 
-    private static Path resolveViaServerLevel(Object world) {
-        Path direct = invokeDirectory(world, "getDirectory(\"\")");
-        if (direct != null) return direct;
-        Path viaRegion = invokeDirectory(world, "getDirectory(\"region\")");
-        if (viaRegion != null && viaRegion.getParent() != null) return viaRegion.getParent();
-        return null;
-    }
+   public static void bindWorldFromChunkyWorld(Object var0) {
+      if (regionRoot == null && var0 != null) {
+         synchronized (ChunkyGeneratedIndex.class) {
+            if (regionRoot == null) {
+               try {
+                  Path var2 = invokeDirectory(var0, "");
+                  String var3 = "getDirectory(\"\")";
+                  if (var2 == null) {
+                     Path var4 = invokeDirectory(var0, "region");
+                     if (var4 != null) {
+                        var2 = var4.getParent();
+                        var3 = "getDirectory(\"region\").getParent()";
+                     }
+                  }
 
-    private static Path invokeDirectory(Object world, String ignoredHint) {
-        try {
-            Method method = null;
-            for (Method candidate : world.getClass().getMethods()) {
-                if (candidate.getName().equals("getDirectory") && candidate.getParameterCount() == 1) {
-                    method = candidate;
-                    break;
-                }
+                  if (var2 == null) {
+                     var2 = resolveViaServerLevel(var0);
+                     var3 = "ServerLevel.getServer().getWorldPath(ROOT)";
+                  }
+
+                  if (var2 == null) {
+                     System.err
+                        .println(
+                           "[PlainCraft Chunky AutoGen] Generated-chunk index: could not resolve the dimension directory from Chunky world "
+                              + var0.getClass().getName()
+                              + "; index disabled for this session."
+                        );
+                     return;
+                  }
+
+                  Path var8 = var2.resolve("region");
+                  if (!Files.isDirectory(var8)) {
+                     System.err
+                        .println(
+                           "[PlainCraft Chunky AutoGen] Generated-chunk index: " + var8 + " is not a directory (resolved via " + var3 + "); index disabled."
+                        );
+                     return;
+                  }
+
+                  regionRoot = var8;
+                  indexFile = var2.resolve("data").resolve("plaincraft-chunky-autogen").resolve("generated-chunks.bin");
+                  worldSeed = readSeedFromLevelDat(var2);
+                  loadFromDisk();
+                  System.out
+                     .println(
+                        "[PlainCraft Chunky AutoGen] Generated-chunk index bound to "
+                           + var8
+                           + " via "
+                           + var3
+                           + " (persisted at "
+                           + indexFile
+                           + ", seed="
+                           + worldSeed
+                           + ")."
+                     );
+               } catch (Throwable var6) {
+                  System.err
+                     .println(
+                        "[PlainCraft Chunky AutoGen] Generated-chunk index could not resolve the region directory; continuing without file-based invalidation: "
+                           + var6
+                     );
+               }
             }
-            if (method == null) return null;
-            Object argument = method.getParameterTypes()[0] == String.class ? "" : null;
-            if (argument == null && method.getParameterTypes()[0] != String.class) return null;
-            Object result = method.invoke(world, argument);
-            if (result instanceof Path path) return path;
-        } catch (ReflectiveOperationException | RuntimeException ignored) {
-            // 反射失败时保持未绑定，索引不参与判定。
-        }
-        return null;
-    }
+         }
+      }
+   }
 
-    private static long readSeedFromLevelDat(Path levelDat) {
-        if (levelDat == null || !Files.isRegularFile(levelDat)) return 0L;
-        try {
-            return parseSeed(levelDat);
-        } catch (IOException ignored) {
-            return 0L;
-        }
-    }
+   private static Path resolveViaServerLevel(Object var0) {
+      try {
+         Object var1 = null;
 
-    /** 供 isChunkGenerated 快路径查询：命中返回 TRUE，未命中返回 null（不干预）。 */
-    public static Boolean cachedForSkip(int chunkX, int chunkZ) {
-        if (!active()) return null;
-        if (!isBound()) {
+         for (Class var2 = var0.getClass(); var2 != null && var1 == null; var2 = var2.getSuperclass()) {
+            for (Field var6 : var2.getDeclaredFields()) {
+               if (var6.getType().getName().endsWith("server.level.ServerLevel") || var6.getType().getName().equals("net.minecraft.server.level.ServerLevel")) {
+                  var6.setAccessible(true);
+                  var1 = var6.get(var0);
+                  break;
+               }
+            }
+         }
+
+         if (var1 == null) {
+            return null;
+         }
+
+         for (Method var15 : var1.getClass().getMethods()) {
+            if (var15.getParameterCount() == 0
+               && Path.class.isAssignableFrom(var15.getReturnType())
+               && var15.invoke(var1) instanceof Path var7
+               && Files.isDirectory(var7.resolve("region"))) {
+               return var7;
+            }
+         }
+
+         Object var10 = var1.getClass().getMethod("getServer").invoke(var1);
+         if (var10 == null) {
+            return null;
+         }
+
+         Class var12 = Class.forName("net.minecraft.world.level.storage.LevelResource");
+         Object var14 = var12.getField("ROOT").get(null);
+         Object var16 = var10.getClass().getMethod("getWorldPath", var12).invoke(var10, var14);
+         if (var16 instanceof Path) {
+            return (Path)var16;
+         }
+      } catch (Throwable var8) {
+      }
+
+      return null;
+   }
+
+   private static Path invokeDirectory(Object var0, String var1) {
+      try {
+         if (var0.getClass().getMethod("getDirectory", String.class).invoke(var0, var1) instanceof Optional var3 && var3.isPresent()) {
+            Object var5 = var3.get();
+            if (var5 instanceof Path) {
+               return (Path)var5;
+            }
+         }
+      } catch (Throwable var6) {
+      }
+
+      return null;
+   }
+
+   private static long readSeedFromLevelDat(Path var0) {
+      Path var1 = var0;
+
+      for (int var2 = 0; var2 < 3 && var1 != null; var2++) {
+         Path var3 = var1.resolve("level.dat");
+         if (Files.isRegularFile(var3)) {
+            return parseSeed(var3);
+         }
+
+         var1 = var1.getParent();
+      }
+
+      return 0L;
+   }
+
+   public static Boolean cachedForSkip(int var0, int var1) {
+      if (!active()) {
+         return null;
+      } else {
+         if (regionRoot == null) {
             bindPendingWorld();
-            if (!isBound()) return null;
-        }
-        return cached(chunkX, chunkZ);
-    }
+         }
 
-    public static void rememberChunkyWorld(Object world) {
-        if (world == null) return;
-        pendingWorld = world;
-        if (regionRoot == null) bindPendingWorld();
-    }
-
-    public static boolean isBound() {
-        return regionRoot != null && indexFile != null;
-    }
-
-    public static void noteServedFromDiskIndex() {
-        if (SERVED_FROM_DISK.incrementAndGet() == 1L) {
-            System.out.println("[PlainCraft Chunky AutoGen] Generated-chunk index: first cross-session skip served (persistent index hit).");
-        }
-    }
-
-    public static long servedFromDiskIndex() {
-        return SERVED_FROM_DISK.get();
-    }
-
-    private static void bindPendingWorld() {
-        Object world = pendingWorld;
-        if (world == null) return;
-        bindWorldFromChunkyWorld(world);
-    }
-
-    private static long parseSeed(Path levelDat) throws IOException {
-        byte[] raw = Files.readAllBytes(levelDat);
-        byte[] nbt = gunzipIfNeeded(raw, raw.length);
-        long seed = findLongTag(nbt, "RandomSeed");
-        if (seed != Long.MIN_VALUE) return seed;
-        long fallback = findLongTag(nbt, "seed");
-        return fallback == Long.MIN_VALUE ? 0L : fallback;
-    }
-
-    private static byte[] gunzipIfNeeded(byte[] data, int length) {
-        if (length < 2 || (data[0] & 0xFF) != 0x1F || (data[1] & 0xFF) != 0x8B) return data;
-        try (GZIPInputStream in = new GZIPInputStream(new ByteArrayInputStream(data, 0, length))) {
-            return in.readAllBytes();
-        } catch (IOException ignored) {
-            return data;
-        }
-    }
-
-    /** 极简 NBT 扫描：找指定名字的 TAG_Long 值。找不到返回 Long.MIN_VALUE。 */
-    private static long findLongTag(byte[] nbt, String name) {
-        byte[] target = name.getBytes(StandardCharsets.UTF_8);
-        for (int i = 0; i + 3 + target.length < nbt.length; i++) {
-            if ((nbt[i] & 0xFF) != 4) continue; // TAG_Long
-            int nameLength = ((nbt[i + 1] & 0xFF) << 8) | (nbt[i + 2] & 0xFF);
-            if (nameLength != target.length) continue;
-            boolean match = true;
-            for (int j = 0; j < target.length; j++) {
-                if (nbt[i + 3 + j] != target[j]) {
-                    match = false;
-                    break;
-                }
-            }
-            if (!match) continue;
-            int offset = i + 3 + target.length;
-            if (offset + 8 > nbt.length) return Long.MIN_VALUE;
-            long value = 0L;
-            for (int j = 0; j < 8; j++) {
-                value = (value << 8) | (nbt[offset + j] & 0xFFL);
-            }
-            return value;
-        }
-        return Long.MIN_VALUE;
-    }
-
-    /** 查询区块是否已确认生成；命中计数，未命中返回 null。 */
-    public static Boolean cached(int chunkX, int chunkZ) {
-        if (!active()) return null;
-        if (!isBound()) return null;
-        String key = regionKey(chunkX, chunkZ);
-        Long confirmedStamp = CONFIRMED.get(pack(chunkX, chunkZ));
-        if (confirmedStamp == null) {
+         if (CONFIRMED.isEmpty()) {
             MISSES.incrementAndGet();
             return null;
-        }
-        if (confirmedStamp != PENDING_STAMP) {
-            Long current = currentStamp(key);
-            if (current != null && !current.equals(confirmedStamp)) {
-                invalidateRegion(chunkX, chunkZ);
-                STALE_INVALIDATIONS.incrementAndGet();
-                return null;
+         } else {
+            Long var2 = CONFIRMED.get(pack(var0, var1));
+            if (var2 == null) {
+               MISSES.incrementAndGet();
+               return null;
+            } else {
+               String var3 = regionKey(var0, var1);
+               Long var4 = currentStamp(var3);
+               Long var5 = REGION_STAMPS.get(var3);
+               if (var4 == null) {
+                  MISSES.incrementAndGet();
+                  return null;
+               } else if (var5 != null && var5 == 0L) {
+                  REGION_STAMPS.put(var3, var4);
+                  HITS.incrementAndGet();
+                  return Boolean.TRUE;
+               } else if (!var4.equals(var5)) {
+                  invalidateRegion(var0, var1);
+                  STALE_INVALIDATIONS.incrementAndGet();
+                  MISSES.incrementAndGet();
+                  return null;
+               } else {
+                  HITS.incrementAndGet();
+                  return Boolean.TRUE;
+               }
             }
-        }
-        HITS.incrementAndGet();
-        return Boolean.TRUE;
-    }
+         }
+      }
+   }
 
-    public static void confirm(int chunkX, int chunkZ) {
-        if (!active()) return;
-        if (!isBound()) {
-            noteConfirmWithoutBinding();
-            return;
-        }
-        Long stamp = currentStamp(regionKey(chunkX, chunkZ));
-        CONFIRMED.put(pack(chunkX, chunkZ), stamp == null ? PENDING_STAMP : stamp);
-        CONFIRMED_COUNT.incrementAndGet();
-    }
+   public static void rememberChunkyWorld(Object var0) {
+      if (var0 != null) {
+         pendingWorld = var0;
+      }
+   }
 
-    private static void noteConfirmWithoutBinding() {
-        if (confirmUnboundNoted) return;
-        confirmUnboundNoted = true;
-        System.out.println("[PlainCraft Chunky AutoGen] Generated-chunk index: a chunk was recorded before the world directory was bound; records are being dropped until binding succeeds.");
-    }
+   public static boolean isBound() {
+      return regionRoot != null;
+   }
 
-    public static synchronized void saveToDisk() {
-        if (!active() || !isBound() || CONFIRMED.isEmpty()) return;
-        try {
-            Path parent = indexFile.getParent();
-            if (parent != null) Files.createDirectories(parent);
-            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-            try (DataOutputStream out = new DataOutputStream(buffer)) {
-                out.write(INDEX_MAGIC);
-                out.writeInt(INDEX_SCHEMA);
-                out.writeLong(worldSeed);
-                // region 时间戳表
-                out.writeInt(REGION_STAMPS.size());
-                for (Map.Entry<String, Long> entry : REGION_STAMPS.entrySet()) {
-                    out.writeUTF(entry.getKey());
-                    out.writeLong(entry.getValue());
-                }
-                // 已确认区块
-                out.writeInt(CONFIRMED.size());
-                for (Map.Entry<Long, Long> entry : CONFIRMED.entrySet()) {
-                    out.writeLong(entry.getKey());
-                }
+   public static void noteServedFromDiskIndex() {
+      long var0 = SERVED_FROM_DISK.incrementAndGet();
+      if (var0 == 1L) {
+         System.out.println("[PlainCraft Chunky AutoGen] Generated-chunk index: first cross-session skip served (persistent index hit).");
+      } else if (var0 % 100000L == 0L) {
+         System.out
+            .println(
+               "[PlainCraft Chunky AutoGen] Generated-chunk index: "
+                  + var0
+                  + " chunks skipped via persistent index; hits="
+                  + HITS.get()
+                  + ", misses="
+                  + MISSES.get()
+                  + "."
+            );
+      }
+   }
+
+   public static long servedFromDiskIndex() {
+      return SERVED_FROM_DISK.get();
+   }
+
+   private static void bindPendingWorld() {
+      Object var0 = pendingWorld;
+      if (var0 != null) {
+         bindWorldFromChunkyWorld(var0);
+      }
+   }
+
+   private static long parseSeed(Path var0) {
+      try {
+         byte[] var1 = Files.readAllBytes(var0);
+         byte[] var2 = gunzipIfNeeded(var1, 1048576);
+         long var3 = findLongTag(var2, "seed");
+         if (var3 != Long.MIN_VALUE) {
+            return var3;
+         }
+
+         var3 = findLongTag(var2, "RandomSeed");
+         if (var3 != Long.MIN_VALUE) {
+            return var3;
+         }
+      } catch (Throwable var5) {
+      }
+
+      return 0L;
+   }
+
+   private static byte[] gunzipIfNeeded(byte[] var0, int var1) {
+      if (var0.length >= 2 && (var0[0] & 255) == 31 && (var0[1] & 255) == 139) {
+         try {
+            byte[] var3;
+            try (GZIPInputStream var2 = new GZIPInputStream(new ByteArrayInputStream(var0))) {
+               var3 = var2.readNBytes(var1);
             }
-            Path temporary = indexFile.resolveSibling(indexFile.getFileName() + ".tmp");
-            Files.write(temporary, buffer.toByteArray());
-            Files.move(temporary, indexFile, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+
+            return var3;
+         } catch (Throwable var7) {
+            return new byte[0];
+         }
+      } else {
+         return var0;
+      }
+   }
+
+   private static long findLongTag(byte[] var0, String var1) {
+      byte[] var2 = var1.getBytes(StandardCharsets.UTF_8);
+
+      label41:
+      for (int var3 = 0; var3 + 3 + var2.length + 8 <= var0.length; var3++) {
+         if (var0[var3] == 4) {
+            int var4 = (var0[var3 + 1] & 255) << 8 | var0[var3 + 2] & 255;
+            if (var4 == var2.length) {
+               for (int var5 = 0; var5 < var2.length; var5++) {
+                  if (var0[var3 + 3 + var5] != var2[var5]) {
+                     continue label41;
+                  }
+               }
+
+               int var9 = var3 + 3 + var2.length;
+               long var6 = 0L;
+
+               for (int var8 = 0; var8 < 8; var8++) {
+                  var6 = var6 << 8 | (long)var0[var9 + var8] & 255L;
+               }
+
+               return var6;
+            }
+         }
+      }
+
+      return Long.MIN_VALUE;
+   }
+
+   public static Boolean cached(int var0, int var1) {
+      if (active() && !CONFIRMED.isEmpty()) {
+         long var2 = pack(var0, var1);
+         Long var4 = CONFIRMED.get(var2);
+         if (var4 == null) {
+            MISSES.incrementAndGet();
+            return null;
+         } else {
+            String var5 = regionKey(var0, var1);
+            Long var6 = currentStamp(var5);
+            Long var7 = REGION_STAMPS.get(var5);
+            if (var6 == null) {
+               MISSES.incrementAndGet();
+               return null;
+            } else if (var7 != null && var7 == 0L) {
+               REGION_STAMPS.put(var5, var6);
+               HITS.incrementAndGet();
+               return Boolean.TRUE;
+            } else if (!var6.equals(var7)) {
+               invalidateRegion(var0, var1);
+               STALE_INVALIDATIONS.incrementAndGet();
+               MISSES.incrementAndGet();
+               return null;
+            } else {
+               HITS.incrementAndGet();
+               return Boolean.TRUE;
+            }
+         }
+      } else {
+         return null;
+      }
+   }
+
+   public static void confirm(int var0, int var1) {
+      if (active()) {
+         String var2 = regionKey(var0, var1);
+         Long var3 = currentStamp(var2);
+         if (var3 == null) {
+            if (regionRoot == null) {
+               noteConfirmWithoutBinding();
+               return;
+            }
+
+            var3 = 0L;
+         }
+
+         REGION_STAMPS.put(var2, var3);
+         CONFIRMED.put(pack(var0, var1), var3);
+         long var4 = CONFIRMED_COUNT.incrementAndGet();
+         if (var4 == 1L) {
+            System.out
+               .println(
+                  "[PlainCraft Chunky AutoGen] Generated-chunk index: first chunk recorded ("
+                     + var0
+                     + ", "
+                     + var1
+                     + "); region stamps="
+                     + REGION_STAMPS.size()
+                     + "."
+               );
+         } else if (var4 % 50000L == 0L) {
+            System.out.println("[PlainCraft Chunky AutoGen] Generated-chunk index: " + var4 + " chunks recorded, region stamps=" + REGION_STAMPS.size() + ".");
+         }
+      }
+   }
+
+   private static void noteConfirmWithoutBinding() {
+      if (!confirmUnboundNoted) {
+         confirmUnboundNoted = true;
+         System.err
+            .println(
+               "[PlainCraft Chunky AutoGen] Generated-chunk index: a chunk was recorded before the world directory was bound; records are being dropped until binding succeeds."
+            );
+      }
+   }
+
+   public static synchronized void saveToDisk() {
+      Path var0 = indexFile;
+      if (var0 != null && !CONFIRMED.isEmpty() && !REGION_STAMPS.isEmpty()) {
+         try {
+            Files.createDirectories(var0.getParent());
+            LinkedHashMap var1 = new LinkedHashMap<>(REGION_STAMPS);
+            long[] var2 = CONFIRMED.keySet().stream().mapToLong(Long::longValue).sorted().toArray();
+            Path var3 = var0.resolveSibling(var0.getFileName() + ".tmp");
+
+            try (DataOutputStream var4 = new DataOutputStream(
+                  new BufferedOutputStream(
+                     Files.newOutputStream(var3, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE), 1048576
+                  )
+               )) {
+               var4.write(INDEX_MAGIC);
+               var4.writeInt(1);
+               var4.writeLong(worldSeed);
+               var4.writeInt(var1.size());
+
+               for (Entry var6 : (Iterable<Entry>)(Object)var1.entrySet()) {
+                  var4.writeUTF((String)var6.getKey());
+                  var4.writeLong((Long)var6.getValue());
+               }
+
+               var4.writeInt(var2.length);
+
+               for (long var8 : var2) {
+                  var4.writeLong(var8);
+               }
+            }
+
+            try {
+               Files.move(var3, var0, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException var11) {
+               Files.move(var3, var0, StandardCopyOption.REPLACE_EXISTING);
+            }
+
             SAVES.incrementAndGet();
-        } catch (IOException ignored) {
-            // 落盘失败不影响本次会话的判定。
-        }
-    }
+         } catch (Throwable var13) {
+            System.err.println("[PlainCraft Chunky AutoGen] Generated-chunk index save failed (ignored): " + var13);
+         }
+      }
+   }
 
-    private static synchronized void loadFromDisk() {
-        CONFIRMED.clear();
-        REGION_STAMPS.clear();
-        if (!isBound() || !Files.isRegularFile(indexFile)) return;
-        try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(Files.readAllBytes(indexFile)))) {
-            byte[] magic = new byte[INDEX_MAGIC.length];
-            in.readFully(magic);
-            for (int i = 0; i < INDEX_MAGIC.length; i++) {
-                if (magic[i] != INDEX_MAGIC[i]) {
-                    System.out.println("[PlainCraft Chunky AutoGen] Generated-chunk index ignored: bad magic.");
-                    return;
-                }
+   private static synchronized void loadFromDisk() {
+      Path var0 = indexFile;
+      if (var0 != null && Files.isRegularFile(var0)) {
+         try {
+            try (DataInputStream var1 = new DataInputStream(new BufferedInputStream(Files.newInputStream(var0), 1048576))) {
+               byte[] var2 = new byte[4];
+               var1.readFully(var2);
+               if (!Arrays.equals(var2, INDEX_MAGIC)) {
+                  System.out.println("[PlainCraft Chunky AutoGen] Generated-chunk index ignored: bad magic.");
+                  return;
+               }
+
+               if (var1.readInt() != 1) {
+                  System.out.println("[PlainCraft Chunky AutoGen] Generated-chunk index ignored: schema mismatch.");
+                  return;
+               }
+
+               long var3 = var1.readLong();
+               boolean var5 = var3 == 0L;
+               if (worldSeed == 0L || var5 || var3 == worldSeed) {
+                  if (var5 && worldSeed != 0L) {
+                     System.out
+                        .println(
+                           "[PlainCraft Chunky AutoGen] Generated-chunk index loaded from a legacy file without a seed stamp; it will be rewritten with seed="
+                              + worldSeed
+                              + " on next save."
+                        );
+                  }
+
+                  int var6 = var1.readInt();
+
+                  for (int var7 = 0; var7 < var6; var7++) {
+                     REGION_STAMPS.put(var1.readUTF(), var1.readLong());
+                  }
+
+                  int var12 = var1.readInt();
+
+                  for (int var8 = 0; var8 < var12; var8++) {
+                     CONFIRMED.put(var1.readLong(), 0L);
+                  }
+
+                  System.out.println("[PlainCraft Chunky AutoGen] Generated-chunk index loaded: regions=" + var6 + ", chunks=" + var12 + ".");
+                  return;
+               }
+
+               System.out.println("[PlainCraft Chunky AutoGen] Generated-chunk index ignored: different world seed.");
             }
-            int schema = in.readInt();
-            if (schema != INDEX_SCHEMA) {
-                System.out.println("[PlainCraft Chunky AutoGen] Generated-chunk index ignored: schema mismatch.");
-                return;
-            }
-            long seed = in.readLong();
-            if (worldSeed != 0L && seed != worldSeed) {
-                System.out.println("[PlainCraft Chunky AutoGen] Generated-chunk index ignored: different world seed.");
-                return;
-            }
-            int regions = in.readInt();
-            for (int i = 0; i < regions; i++) {
-                REGION_STAMPS.put(in.readUTF(), in.readLong());
-            }
-            int chunks = in.readInt();
-            for (int i = 0; i < chunks; i++) {
-                long key = in.readLong();
-                String region = regionKey(unpackX(key), unpackZ(key));
-                Long stamp = REGION_STAMPS.get(region);
-                CONFIRMED.put(key, stamp == null ? PENDING_STAMP : stamp);
-            }
-            CONFIRMED_COUNT.set(CONFIRMED.size());
-        } catch (IOException ignored) {
+         } catch (Throwable var11) {
             CONFIRMED.clear();
             REGION_STAMPS.clear();
-        }
-    }
+            System.err.println("[PlainCraft Chunky AutoGen] Generated-chunk index load failed (ignored): " + var11);
+         }
+      }
+   }
 
-    public static long saveCount() {
-        return SAVES.get();
-    }
+   public static long saveCount() {
+      return SAVES.get();
+   }
 
-    static Path indexFileForTests() {
-        return indexFile;
-    }
+   static Path indexFileForTests() {
+      return indexFile;
+   }
 
-    private static void invalidateRegion(int chunkX, int chunkZ) {
-        String key = regionKey(chunkX, chunkZ);
-        int regionX = Math.floorDiv(chunkX, 32);
-        int regionZ = Math.floorDiv(chunkZ, 32);
-        CONFIRMED.keySet().removeIf(packed ->
-                Math.floorDiv(unpackX(packed), 32) == regionX
-                        && Math.floorDiv(unpackZ(packed), 32) == regionZ);
-        REGION_STAMPS.remove(key);
-    }
+   private static void invalidateRegion(int var0, int var1) {
+      int var2 = var0 >> 5;
+      int var3 = var1 >> 5;
+      REGION_STAMPS.remove(regionKey(var2, var3));
 
-    private static String regionKey(int chunkX, int chunkZ) {
-        return "r." + Math.floorDiv(chunkX, 32) + "." + Math.floorDiv(chunkZ, 32) + ".mca";
-    }
+      for (int var4 = 0; var4 < 32; var4++) {
+         for (int var5 = 0; var5 < 32; var5++) {
+            CONFIRMED.remove(pack((var2 << 5) + var4, (var3 << 5) + var5));
+         }
+      }
+   }
 
-    /** region 文件最后修改时间；文件不存在返回 null。 */
-    private static Long currentStamp(String regionFileName) {
-        Path root = regionRoot;
-        if (root == null) return null;
-        Path file = root.resolve(regionFileName);
-        if (!Files.isRegularFile(file)) return null;
-        try {
-            return Files.getLastModifiedTime(file).toMillis();
-        } catch (IOException ignored) {
+   private static String regionKey(int var0, int var1) {
+      return (var0 >> 5) + "," + (var1 >> 5);
+   }
+
+   private static Long currentStamp(String var0) {
+      Path var1 = regionRoot;
+      if (var1 == null) {
+         return null;
+      } else {
+         int var2 = var0.indexOf(44);
+         if (var2 <= 0) {
             return null;
-        }
-    }
+         } else {
+            String var3 = "r." + var0.substring(0, var2) + "." + var0.substring(var2 + 1) + ".mca";
 
-    private static long pack(int chunkX, int chunkZ) {
-        return ((long) chunkX << 32) ^ (chunkZ & 0xFFFFFFFFL);
-    }
+            try {
+               Path var4 = var1.resolve(var3);
+               return !Files.isRegularFile(var4) ? null : Files.getLastModifiedTime(var4).toMillis();
+            } catch (IOException var5) {
+               return null;
+            }
+         }
+      }
+   }
 
-    private static int unpackX(long packed) {
-        return (int) (packed >> 32);
-    }
+   private static long pack(int var0, int var1) {
+      return (long)var0 << 32 | (long)var1 & 4294967295L;
+   }
 
-    private static int unpackZ(long packed) {
-        return (int) packed;
-    }
+   public static long hits() {
+      return HITS.get();
+   }
 
-    public static long hits() {
-        return HITS.get();
-    }
+   public static long misses() {
+      return MISSES.get();
+   }
 
-    public static long misses() {
-        return MISSES.get();
-    }
+   public static long staleInvalidations() {
+      return STALE_INVALIDATIONS.get();
+   }
 
-    public static long staleInvalidations() {
-        return STALE_INVALIDATIONS.get();
-    }
+   public static int size() {
+      return CONFIRMED.size();
+   }
 
-    public static int size() {
-        return CONFIRMED.size();
-    }
-
-    public static boolean isActive() {
-        return active();
-    }
-
-    static {
-        CONFIRMED_COUNT.set(0L);
-    }
+   public static boolean isActive() {
+      return active();
+   }
 }

@@ -1,79 +1,71 @@
-/*
- * Decompiled with CFR 0.152.
- */
 package local.plaincraftchunkyautogen;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 
 public final class RegionStateBarrier {
-    private Phase phase = Phase.LOADING;
-    private CompletableFuture<Void> flushed = new CompletableFuture();
+   private RegionStateBarrier.Phase phase = RegionStateBarrier.Phase.LOADING;
+   private CompletableFuture<Void> flushed = new CompletableFuture<>();
 
-    public synchronized Ticket acquire() {
-        if (this.phase == Phase.FLUSHED) {
-            return new Ticket(false, CompletableFuture.completedFuture(null));
-        }
-        if (this.phase == Phase.DETECTING || this.phase == Phase.READY) {
-            return new Ticket(false, this.flushed);
-        }
-        this.phase = Phase.DETECTING;
-        return new Ticket(true, this.flushed);
-    }
+   public synchronized RegionStateBarrier.Ticket acquire() {
+      if (this.phase == RegionStateBarrier.Phase.FLUSHED) {
+         return new RegionStateBarrier.Ticket(false, CompletableFuture.completedFuture(null));
+      } else if (this.phase != RegionStateBarrier.Phase.DETECTING && this.phase != RegionStateBarrier.Phase.READY) {
+         this.phase = RegionStateBarrier.Phase.DETECTING;
+         return new RegionStateBarrier.Ticket(true, this.flushed);
+      } else {
+         return new RegionStateBarrier.Ticket(false, this.flushed);
+      }
+   }
 
-    public synchronized void ready() {
-        if (this.phase == Phase.DETECTING) {
-            this.phase = Phase.READY;
-        }
-    }
+   public synchronized void ready() {
+      if (this.phase == RegionStateBarrier.Phase.DETECTING) {
+         this.phase = RegionStateBarrier.Phase.READY;
+      }
+   }
 
-    public synchronized void flushed() {
-        this.phase = Phase.FLUSHED;
-        this.flushed.complete(null);
-    }
+   public synchronized void flushed() {
+      this.phase = RegionStateBarrier.Phase.FLUSHED;
+      this.flushed.complete(null);
+   }
 
-    public synchronized void existingMarker() {
-        this.phase = Phase.FLUSHED;
-        this.flushed.complete(null);
-    }
+   public synchronized void existingMarker() {
+      this.phase = RegionStateBarrier.Phase.FLUSHED;
+      this.flushed.complete(null);
+   }
 
-    public synchronized void failed(Throwable throwable) {
-        CompletableFuture<Void> completableFuture = this.flushed;
-        this.phase = Phase.LOADING;
-        this.flushed = new CompletableFuture();
-        completableFuture.completeExceptionally(throwable);
-    }
+   public synchronized void failed(Throwable var1) {
+      CompletableFuture var2 = this.flushed;
+      this.phase = RegionStateBarrier.Phase.LOADING;
+      this.flushed = new CompletableFuture<>();
+      var2.completeExceptionally(var1);
+   }
 
-    public synchronized Phase phase() {
-        return this.phase;
-    }
+   public synchronized RegionStateBarrier.Phase phase() {
+      return this.phase;
+   }
 
-    public static enum Phase {
-        LOADING,
-        DETECTING,
-        READY,
-        FLUSHED;
+   public static enum Phase {
+      LOADING,
+      DETECTING,
+      READY,
+      FLUSHED;
+   }
 
-    }
-
-    public record Ticket(boolean owner, CompletableFuture<Void> completion) {
-        public void await() {
-            try {
-                this.completion.join();
+   public static record Ticket(boolean owner, CompletableFuture<Void> completion) {
+      public void await() {
+         try {
+            this.completion.join();
+         } catch (CompletionException var4) {
+            Throwable var2 = var4.getCause();
+            if (var2 instanceof RuntimeException var5) {
+               throw var5;
+            } else if (var2 instanceof Error var3) {
+               throw var3;
+            } else {
+               throw var4;
             }
-            catch (CompletionException completionException) {
-                Throwable throwable = completionException.getCause();
-                if (throwable instanceof RuntimeException) {
-                    RuntimeException runtimeException = (RuntimeException)throwable;
-                    throw runtimeException;
-                }
-                if (throwable instanceof Error) {
-                    Error error = (Error)throwable;
-                    throw error;
-                }
-                throw completionException;
-            }
-        }
-    }
+         }
+      }
+   }
 }
-

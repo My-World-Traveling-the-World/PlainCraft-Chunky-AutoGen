@@ -16,6 +16,10 @@ repositories {
     mavenCentral()
 }
 
+loom {
+    accessWidenerPath = file("src/main/resources/plaincraftchunkyautogen.accesswidener")
+}
+
 dependencies {
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
     // The recovered sources import Mojang official names
@@ -27,23 +31,29 @@ dependencies {
     modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
 
     // Compile only against the jars whose symbols this source tree actually
-    // references (chunky, sodium). Plain compileOnly files bypass loom's mod
-    // metadata parsing: several installed jars declare an accessWidener that
-    // is really a classTweaker file, and others advertise Fabric-Loom-Version
-    // 1.16+/1.17 in their manifest, both of which abort fabric-loom 1.7 setup.
-    // All four jars are already named-mapping builds, so no remapping is
-    // needed at compile time and the integration targets (streams, c2me) are
-    // accessed reflectively at runtime.
+    // references (chunky, sodium, modmenu, cloth-config). Plain compileOnly
+    // files bypass loom's mod metadata parsing: several installed jars declare
+    // an accessWidener that is really a classTweaker file, and others advertise
+    // Fabric-Loom-Version 1.16+/1.17 in their manifest, both of which abort
+    // fabric-loom 1.7 setup.
+    //
+    // 2026-10-31 修正：这四个 jar 是【模组发布件 = intermediary 映射】，它们 API
+    // 签名里的 MC 类型写成 class_437 / class_2561，而本工程源码用的是官方名
+    // （Screen / Component），两者被 javac 当成不同类型 —— 曾一次性造成 16 个
+    // "incompatible types: Component cannot be converted to class_2561"。
+    // 已用 tiny-remapper 0.13.0 离线转成官方名（intermediary → named，
+    // mappings 用 loom.mappings.1_21_1.layered+hash.2198-v2/mappings.tiny），
+    // 产物放在 libs/compileonly-named/ 下。重新生成见 RECOVERY.md。
     compileOnly files(
-            "D:/minecraft/Plain Craft Launcher 2/.minecraft/versions/【云游四海】WAYFARING/mods/[预生成区块] Chunky-Fabric-1.4.23.jar",
-            "D:/minecraft/Plain Craft Launcher 2/.minecraft/versions/【云游四海】WAYFARING/mods/[钠] sodium-fabric-0.8.13+mc1.21.1.jar",
-            "D:/minecraft/Plain Craft Launcher 2/.minecraft/versions/【云游四海】WAYFARING/mods/[模组菜单] modmenu-11.0.4.jar",
-            "D:/minecraft/Plain Craft Launcher 2/.minecraft/versions/【云游四海】WAYFARING/mods/cloth-config-15.0.140-fabric.jar"
+            "libs/compileonly-named/Chunky-Fabric-1.4.23-named.jar",
+            "libs/compileonly-named/sodium-fabric-0.8.13+mc1.21.1-named.jar",
+            "libs/compileonly-named/modmenu-11.0.4-named.jar",
+            "libs/compileonly-named/cloth-config-15.0.140-fabric-named.jar"
     )
 }
 
 java {
-    withSourcesJar()
+    // withSourcesJar() 2026-10-31 关掉：sourcesJar 会因重复条目失败，且我们不发布源码 jar
     sourceCompatibility = JavaVersion.VERSION_21
     targetCompatibility = JavaVersion.VERSION_21
 }
@@ -61,9 +71,7 @@ tasks.named('compileJava') {
     options.compilerArgs << '-proc:none'
 }
 
-jar {
-    from("src/main/resources") {
-        include "fabric.mod.json"
-        include "*.mixins.json"
-    }
-}
+// 2026-10-31：原来的 jar { from("src/main/resources") { include "fabric.mod.json" ... } }
+// 已删除 —— processResources 本来就会把 src/main/resources 下的 fabric.mod.json /
+// *.mixins.json / *.accesswidener 打进产物，再手写一遍会撞
+// "Entry fabric.mod.json is a duplicate but no duplicate handling strategy has been set"。

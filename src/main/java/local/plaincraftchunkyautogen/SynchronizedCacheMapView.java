@@ -1,6 +1,3 @@
-/*
- * Decompiled with CFR 0.152.
- */
 package local.plaincraftchunkyautogen;
 
 import java.util.AbstractMap;
@@ -8,129 +5,94 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.Map.Entry;
 import java.util.function.Function;
 
-public final class SynchronizedCacheMapView<K, V>
-extends AbstractMap<K, V> {
-    private static final IdentityHashMap<Map<?, ?>, Map<?, ?>> CACHED_VIEWS = new IdentityHashMap();
-    private final Map<K, V> delegate;
-    private final Object lock;
+public final class SynchronizedCacheMapView<K, V> extends AbstractMap<K, V> {
+   private static final IdentityHashMap<Map<?, ?>, Map<?, ?>> CACHED_VIEWS = new IdentityHashMap<>();
+   private final Map<K, V> delegate;
+   private final Object lock;
 
-    private SynchronizedCacheMapView(Map<K, V> map, Object object) {
-        this.delegate = map;
-        this.lock = object;
-    }
+   private SynchronizedCacheMapView(Map<K, V> var1, Object var2) {
+      this.delegate = var1;
+      this.lock = var2;
+   }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    public static <K, V> Map<K, V> wrap(Map<K, V> map, Object identityHashMap) {
-        if (map == null || identityHashMap == null) {
-            return map;
-        }
-        IdentityHashMap<Map<?, ?>, Map<?, ?>> identityHashMap2 = identityHashMap;
-        synchronized (identityHashMap2) {
-            if (map.isEmpty()) {
-                return new SynchronizedCacheMapView<K, V>(map, identityHashMap);
+   public static <K, V> Map<K, V> wrap(Map<K, V> var0, Object var1) {
+      if (var0 != null && var1 != null) {
+         synchronized (var1) {
+            if (var0.isEmpty()) {
+               return new SynchronizedCacheMapView<>(var0, var1);
             }
-        }
-        identityHashMap2 = CACHED_VIEWS;
-        synchronized (identityHashMap2) {
-            Map<?, ?> map2 = CACHED_VIEWS.get(map);
-            if (map2 == null) {
-                map2 = new SynchronizedCacheMapView(map, identityHashMap);
-                CACHED_VIEWS.put(map, map2);
+         }
+
+         synchronized (CACHED_VIEWS) {
+            Object var3 = CACHED_VIEWS.get(var0);
+            if (var3 == null) {
+               var3 = new SynchronizedCacheMapView(var0, var1);
+               CACHED_VIEWS.put(var0, (Map<?, ?>)var3);
             }
-            return map2;
-        }
-    }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    @Override
-    public V get(Object object) {
-        Object object2 = this.lock;
-        synchronized (object2) {
-            return this.delegate.get(object);
-        }
-    }
+            return (Map<K, V>)var3;
+         }
+      } else {
+         return var0;
+      }
+   }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    @Override
-    public V put(K k, V v) {
-        Object object = this.lock;
-        synchronized (object) {
-            return this.delegate.put(k, v);
-        }
-    }
+   @Override
+   public V get(Object var1) {
+      synchronized (this.lock) {
+         return this.delegate.get(var1);
+      }
+   }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    @Override
-    public V remove(Object object) {
-        Object object2 = this.lock;
-        synchronized (object2) {
-            return this.delegate.remove(object);
-        }
-    }
+   @Override
+   public V put(K var1, V var2) {
+      synchronized (this.lock) {
+         return this.delegate.put((K)var1, (V)var2);
+      }
+   }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    @Override
-    public boolean containsKey(Object object) {
-        Object object2 = this.lock;
-        synchronized (object2) {
-            return this.delegate.containsKey(object);
-        }
-    }
+   @Override
+   public V remove(Object var1) {
+      synchronized (this.lock) {
+         return this.delegate.remove(var1);
+      }
+   }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    @Override
-    public int size() {
-        Object object = this.lock;
-        synchronized (object) {
-            return this.delegate.size();
-        }
-    }
+   @Override
+   public boolean containsKey(Object var1) {
+      synchronized (this.lock) {
+         return this.delegate.containsKey(var1);
+      }
+   }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    @Override
-    public void clear() {
-        Object object = this.lock;
-        synchronized (object) {
-            this.delegate.clear();
-        }
-    }
+   @Override
+   public int size() {
+      synchronized (this.lock) {
+         return this.delegate.size();
+      }
+   }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    @Override
-    public V computeIfAbsent(K k, Function<? super K, ? extends V> function) {
-        Object object = this.lock;
-        synchronized (object) {
-            return this.delegate.computeIfAbsent((K)k, function);
-        }
-    }
+   @Override
+   public void clear() {
+      synchronized (this.lock) {
+         this.delegate.clear();
+      }
+   }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     */
-    @Override
-    public Set<Map.Entry<K, V>> entrySet() {
-        Object object = this.lock;
-        synchronized (object) {
-            return new LinkedHashMap<K, V>(this.delegate).entrySet();
-        }
-    }
+   @Override
+   public V computeIfAbsent(K var1, Function<? super K, ? extends V> var2) {
+      synchronized (this.lock) {
+         return this.delegate.computeIfAbsent((K)var1, var2);
+      }
+   }
+
+   @Override
+   public Set<Entry<K, V>> entrySet() {
+      synchronized (this.lock) {
+         return new LinkedHashMap<>(this.delegate).entrySet();
+      }
+   }
 }
-

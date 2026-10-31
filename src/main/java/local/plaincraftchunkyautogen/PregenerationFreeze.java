@@ -1,141 +1,143 @@
-/*
- * Decompiled with CFR 0.152.
- */
 package local.plaincraftchunkyautogen;
 
 import java.lang.reflect.Method;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import local.plaincraftchunkyautogen.AdaptiveChunkController;
 
 public final class PregenerationFreeze {
-    private static final AtomicBoolean DELAYED_SAVE = new AtomicBoolean();
-    private static volatile Object server;
-    private static volatile Class<?> playerClass;
-    private static volatile Method isOnThreadMethod;
-    private static volatile Method executeMethod;
-    private static volatile Method saveMethod;
+   private static final AtomicBoolean DELAYED_SAVE = new AtomicBoolean();
+   private static volatile Object server;
+   private static volatile Class<?> playerClass;
+   private static volatile Method isOnThreadMethod;
+   private static volatile Method executeMethod;
+   private static volatile Method saveMethod;
 
-    private PregenerationFreeze() {
-    }
+   private PregenerationFreeze() {
+   }
 
-    public static void observeServer(Object object) {
-        if (object != null) {
-            server = object;
-        }
-    }
+   public static void observeServer(Object var0) {
+      if (var0 != null) {
+         server = var0;
+      }
+   }
 
-    public static boolean active() {
-        return AdaptiveChunkController.turboModeActive();
-    }
+   public static boolean active() {
+      return AdaptiveChunkController.turboModeActive();
+   }
 
-    public static boolean shouldFreezeServerWorld(Object object) {
-        if (!PregenerationFreeze.active() || object == null) {
-            return false;
-        }
-        for (Class<?> clazz = object.getClass(); clazz != null; clazz = clazz.getSuperclass()) {
-            if (!clazz.getName().equals("net.minecraft.class_3218")) continue;
-            return true;
-        }
-        return false;
-    }
-
-    public static boolean shouldTickEntity(Object object) {
-        if (!PregenerationFreeze.active() || object == null) {
-            return true;
-        }
-        try {
-            Class<?> clazz = playerClass;
-            if (clazz == null) {
-                clazz = Class.forName("net.minecraft.class_1657");
-                playerClass = clazz;
+   public static boolean shouldFreezeServerWorld(Object var0) {
+      if (active() && var0 != null) {
+         for (Class var1 = var0.getClass(); var1 != null; var1 = var1.getSuperclass()) {
+            if (var1.getName().equals("net.minecraft.class_3218")) {
+               return true;
             }
-            return clazz.isInstance(object);
-        }
-        catch (ClassNotFoundException classNotFoundException) {
-            return object.getClass().getName().contains("Player");
-        }
-    }
+         }
 
-    public static boolean delayRoutineSave(boolean bl, boolean bl2) {
-        if (!PregenerationFreeze.active() || bl || bl2) {
-            return false;
-        }
-        DELAYED_SAVE.set(true);
-        return true;
-    }
+         return false;
+      } else {
+         return false;
+      }
+   }
 
-    public static void forceSaveAfterDrain() {
-        Object object = server;
-        if (object == null || !DELAYED_SAVE.getAndSet(false) && !PregenerationFreeze.active()) {
-            return;
-        }
-        CompletableFuture completableFuture = new CompletableFuture();
-        Runnable runnable = () -> {
+   public static boolean shouldTickEntity(Object var0) {
+      if (active() && var0 != null) {
+         try {
+            Class var1 = playerClass;
+            if (var1 == null) {
+               var1 = Class.forName("net.minecraft.class_1657");
+               playerClass = var1;
+            }
+
+            return var1.isInstance(var0);
+         } catch (ClassNotFoundException var2) {
+            return var0.getClass().getName().contains("Player");
+         }
+      } else {
+         return true;
+      }
+   }
+
+   public static boolean delayRoutineSave(boolean var0, boolean var1) {
+      if (active() && !var0 && !var1) {
+         DELAYED_SAVE.set(true);
+         return true;
+      } else {
+         return false;
+      }
+   }
+
+   public static void forceSaveAfterDrain() {
+      Object var0 = server;
+      if (var0 != null && (DELAYED_SAVE.getAndSet(false) || active())) {
+         CompletableFuture var1 = new CompletableFuture();
+         Runnable var2 = () -> {
             try {
-                PregenerationFreeze.saveMethod(object).invoke(object, false, true, true);
-                completableFuture.complete(null);
-                System.out.println("[PlainCraft Chunky AutoGen] Pregeneration data fully saved after Chunky/Voxy drain.");
+               saveMethod(var0).invoke(var0, false, true, true);
+               var1.complete(null);
+               System.out.println("[PlainCraft Chunky AutoGen] Pregeneration data fully saved after Chunky/Voxy drain.");
+            } catch (Throwable var3) {
+               var1.completeExceptionally(var3);
             }
-            catch (Throwable throwable) {
-                completableFuture.completeExceptionally(throwable);
-            }
-        };
-        try {
-            if (((Boolean)PregenerationFreeze.isOnThreadMethod(object).invoke(object, new Object[0])).booleanValue()) {
-                runnable.run();
+         };
+
+         try {
+            if ((Boolean)isOnThreadMethod(var0).invoke(var0)) {
+               var2.run();
             } else {
-                PregenerationFreeze.executeMethod(object).invoke(object, runnable);
+               executeMethod(var0).invoke(var0, var2);
             }
-            completableFuture.get(180L, TimeUnit.SECONDS);
-        }
-        catch (Throwable throwable) {
+
+            var1.get(180L, TimeUnit.SECONDS);
+         } catch (Throwable var4) {
             DELAYED_SAVE.set(true);
-            System.err.println("[PlainCraft Chunky AutoGen] Forced post-generation save failed or timed out: " + String.valueOf(throwable));
-        }
-    }
+            System.err.println("[PlainCraft Chunky AutoGen] Forced post-generation save failed or timed out: " + var4);
+         }
+      }
+   }
 
-    private static Method isOnThreadMethod(Object object) throws ReflectiveOperationException {
-        Method method = isOnThreadMethod;
-        if (method == null) {
-            method = object.getClass().getMethod("method_18854", new Class[0]);
-            method.setAccessible(true);
-            isOnThreadMethod = method;
-        }
-        return method;
-    }
+   private static Method isOnThreadMethod(Object var0) throws ReflectiveOperationException {
+      Method var1 = isOnThreadMethod;
+      if (var1 == null) {
+         var1 = var0.getClass().getMethod("method_18854");
+         var1.setAccessible(true);
+         isOnThreadMethod = var1;
+      }
 
-    private static Method executeMethod(Object object) throws ReflectiveOperationException {
-        Method method = executeMethod;
-        if (method == null) {
-            method = object.getClass().getMethod("execute", Runnable.class);
-            method.setAccessible(true);
-            executeMethod = method;
-        }
-        return method;
-    }
+      return var1;
+   }
 
-    private static Method saveMethod(Object object) throws ReflectiveOperationException {
-        Method method = saveMethod;
-        if (method == null) {
-            saveMethod = method = PregenerationFreeze.findMethod(object.getClass(), "method_39218", Boolean.TYPE, Boolean.TYPE, Boolean.TYPE);
-        }
-        return method;
-    }
+   private static Method executeMethod(Object var0) throws ReflectiveOperationException {
+      Method var1 = executeMethod;
+      if (var1 == null) {
+         var1 = var0.getClass().getMethod("execute", Runnable.class);
+         var1.setAccessible(true);
+         executeMethod = var1;
+      }
 
-    private static Method findMethod(Class<?> clazz, String string, Class<?> ... classArray) throws NoSuchMethodException {
-        for (Class<?> clazz2 = clazz; clazz2 != null; clazz2 = clazz2.getSuperclass()) {
-            try {
-                Method method = clazz2.getDeclaredMethod(string, classArray);
-                method.setAccessible(true);
-                return method;
-            }
-            catch (NoSuchMethodException noSuchMethodException) {
-                continue;
-            }
-        }
-        throw new NoSuchMethodException(clazz.getName() + "." + string);
-    }
+      return var1;
+   }
+
+   private static Method saveMethod(Object var0) throws ReflectiveOperationException {
+      Method var1 = saveMethod;
+      if (var1 == null) {
+         var1 = findMethod(var0.getClass(), "method_39218", boolean.class, boolean.class, boolean.class);
+         saveMethod = var1;
+      }
+
+      return var1;
+   }
+
+   private static Method findMethod(Class<?> var0, String var1, Class<?>... var2) throws NoSuchMethodException {
+      for (Class var3 = var0; var3 != null; var3 = var3.getSuperclass()) {
+         try {
+            Method var4 = var3.getDeclaredMethod(var1, var2);
+            var4.setAccessible(true);
+            return var4;
+         } catch (NoSuchMethodException var5) {
+         }
+      }
+
+      throw new NoSuchMethodException(var0.getName() + "." + var1);
+   }
 }
-

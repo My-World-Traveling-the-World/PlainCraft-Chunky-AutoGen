@@ -1,147 +1,144 @@
-/*
- * Decompiled with CFR 0.152.
- */
 package local.plaincraftchunkyautogen;
 
 import java.lang.reflect.Field;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
-import local.plaincraftchunkyautogen.DetailedDetectionRegionCache;
-import local.plaincraftchunkyautogen.DetailedDetectionStateIndex;
-import local.plaincraftchunkyautogen.DiagnosticLog;
-import local.plaincraftchunkyautogen.HugeTreeCachePrewarmer;
-import local.plaincraftchunkyautogen.HugeTreeRegionPrewarmer;
-import local.plaincraftchunkyautogen.HugeTreeStorageCache;
-import local.plaincraftchunkyautogen.TreePlacerRegionIndex;
-import local.plaincraftchunkyautogen.TreeShapeBlueprintCache;
 
 public final class HugeTreeCacheLifecycle {
-    private static final long CHECK_INTERVAL_NANOS = 5000000000L;
-    private static String currentWorldRoot = "";
-    private static long currentFingerprint;
-    private static long nextCheckNanos;
-    private static volatile Field configPath;
+   private static final long CHECK_INTERVAL_NANOS = 5000000000L;
+   private static String currentWorldRoot = "";
+   private static long currentFingerprint;
+   private static long nextCheckNanos;
+   private static volatile Field configPath;
 
-    private HugeTreeCacheLifecycle() {
-    }
+   private HugeTreeCacheLifecycle() {
+   }
 
-    public static synchronized boolean observe(String string, Map<String, Map<String, String>> map) {
-        boolean bl;
-        long l = System.nanoTime();
-        boolean bl2 = bl = !currentWorldRoot.isEmpty() && !currentWorldRoot.equals(string);
-        if (!bl && currentWorldRoot.equals(string) && l < nextCheckNanos) {
-            return false;
-        }
-        long l2 = HugeTreeCacheLifecycle.fingerprint(map);
-        boolean bl3 = currentFingerprint != 0L && currentFingerprint != l2;
-        boolean bl4 = bl || bl3;
-        currentWorldRoot = string;
-        currentFingerprint = l2;
-        nextCheckNanos = l + 5000000000L;
-        if (bl4) {
-            HugeTreeCacheLifecycle.clearCaches();
-            DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Huge Trees cache epoch advanced: worldChanged=%s, configChanged=%s, fingerprint=%016x.%n", bl, bl3, l2);
-        }
-        return bl4;
-    }
+   public static synchronized boolean observe(String var0, Map<String, Map<String, String>> var1) {
+      long var2 = System.nanoTime();
+      boolean var4 = !currentWorldRoot.isEmpty() && !currentWorldRoot.equals(var0);
+      if (!var4 && currentWorldRoot.equals(var0) && var2 < nextCheckNanos) {
+         return false;
+      } else {
+         long var5 = fingerprint(var1);
+         boolean var7 = currentFingerprint != 0L && currentFingerprint != var5;
+         boolean var8 = var4 || var7;
+         currentWorldRoot = var0;
+         currentFingerprint = var5;
+         nextCheckNanos = var2 + 5000000000L;
+         if (var8) {
+            clearCaches();
+            DiagnosticLog.infof(
+               "[PlainCraft Chunky AutoGen] Huge Trees cache epoch advanced: worldChanged=%s, configChanged=%s, fingerprint=%016x.%n", var4, var7, var5
+            );
+         }
 
-    static synchronized void resetForTest() {
-        currentWorldRoot = "";
-        currentFingerprint = 0L;
-        nextCheckNanos = 0L;
-    }
+         return var8;
+      }
+   }
 
-    private static void clearCaches() {
-        DetailedDetectionStateIndex.clear();
-        DetailedDetectionRegionCache.clearCaches();
-        TreePlacerRegionIndex.clear();
-        TreeShapeBlueprintCache.clear();
-        HugeTreeStorageCache.clear();
-        HugeTreeCachePrewarmer.clear();
-        HugeTreeRegionPrewarmer.clear();
-    }
+   static synchronized void resetForTest() {
+      currentWorldRoot = "";
+      currentFingerprint = 0L;
+      nextCheckNanos = 0L;
+   }
 
-    private static long fingerprint(Map<String, Map<String, String>> map) {
-        long l = -3750763034362895579L;
-        ArrayList<String> arrayList = new ArrayList<String>(map.keySet());
-        Collections.sort(arrayList);
-        for (String string : arrayList) {
-            l = HugeTreeCacheLifecycle.mix(l, string);
-            Map<String, String> map2 = map.get(string);
-            if (map2 == null) continue;
-            ArrayList<String> arrayList2 = new ArrayList<String>(map2.keySet());
-            Collections.sort(arrayList2);
-            for (String string2 : arrayList2) {
-                l = HugeTreeCacheLifecycle.mix(l, string2);
-                l = HugeTreeCacheLifecycle.mix(l, map2.get(string2));
+   private static void clearCaches() {
+      DetailedDetectionStateIndex.clear();
+      DetailedDetectionRegionCache.clearCaches();
+      TreePlacerRegionIndex.clear();
+      TreeShapeBlueprintCache.clear();
+      HugeTreeStorageCache.clear();
+      HugeTreeCachePrewarmer.clear();
+      HugeTreeRegionPrewarmer.clear();
+   }
+
+   private static long fingerprint(Map<String, Map<String, String>> var0) {
+      long var1 = -3750763034362895579L;
+      ArrayList var3 = new ArrayList(var0.keySet());
+      Collections.sort(var3);
+
+      for (String var5 : (Iterable<String>)(Object)var3) {
+         var1 = mix(var1, var5);
+         Map var6 = (Map)var0.get(var5);
+         if (var6 != null) {
+            ArrayList var7 = new ArrayList(var6.keySet());
+            Collections.sort(var7);
+
+            for (String var9 : (Iterable<String>)(Object)var7) {
+               var1 = mix(var1, var9);
+               var1 = mix(var1, (String)var6.get(var9));
             }
-            if (!"true".equals(map2.get("enable"))) continue;
-            l = HugeTreeCacheLifecycle.fingerprintStorage(l, map2.get("path_storage"));
-        }
-        return l;
-    }
 
-    private static long fingerprintStorage(long l, String string) {
-        if (string == null || string.isBlank()) {
-            return l;
-        }
-        try {
-            List<Path> list;
-            Path path2 = Path.of(HugeTreeCacheLifecycle.resolveConfigPath(), new String[0]).resolve("dev").resolve("temporary").resolve(string);
-            if (!Files.isDirectory(path2, new LinkOption[0])) {
-                return HugeTreeCacheLifecycle.mix(l, "missing:" + string);
+            if ("true".equals(var6.get("enable"))) {
+               var1 = fingerprintStorage(var1, (String)var6.get("path_storage"));
             }
-            try (Stream<Path> stream = Files.list(path2);){
-                list = stream.filter(path -> Files.isRegularFile(path, new LinkOption[0])).sorted().toList();
-            }
-            for (Path path3 : list) {
-                l = HugeTreeCacheLifecycle.mix(l, path3.getFileName().toString());
-                l ^= Files.size(path3);
-                l *= 1099511628211L;
-                l ^= Files.getLastModifiedTime(path3, new LinkOption[0]).toMillis();
-                l *= 1099511628211L;
-            }
-        }
-        catch (Throwable throwable) {
-            return HugeTreeCacheLifecycle.mix(l, "unavailable:" + string);
-        }
-        return l;
-    }
+         }
+      }
 
-    /*
-     * WARNING - Removed try catching itself - possible behaviour change.
-     * Enabled force condition propagation
-     * Lifted jumps to return sites
-     */
-    private static String resolveConfigPath() throws ReflectiveOperationException {
-        Field field = configPath;
-        if (field != null) return String.valueOf(field.get(null));
-        Class<HugeTreeCacheLifecycle> clazz = HugeTreeCacheLifecycle.class;
-        synchronized (HugeTreeCacheLifecycle.class) {
-            field = configPath;
-            if (field != null) return String.valueOf(field.get(null));
-            Class<?> clazz2 = Class.forName("tannyjung.tanshugetrees_core.Core");
-            field = clazz2.getDeclaredField("path_config");
-            field.setAccessible(true);
-            configPath = field;
-            // ** MonitorExit[var1_1] (shouldn't be in output)
-            return String.valueOf(field.get(null));
-        }
-    }
+      return var1;
+   }
 
-    private static long mix(long l, String string) {
-        String string2 = string == null ? "<null>" : string;
-        for (int i = 0; i < string2.length(); ++i) {
-            l ^= (long)string2.charAt(i);
-            l *= 1099511628211L;
-        }
-        return l;
-    }
+   private static long fingerprintStorage(long var0, String var2) {
+      if (var2 != null && !var2.isBlank()) {
+         try {
+            Path var3 = Path.of(resolveConfigPath()).resolve("dev").resolve("temporary").resolve(var2);
+            if (!Files.isDirectory(var3)) {
+               return mix(var0, "missing:" + var2);
+            } else {
+               List var4;
+               try (Stream var5 = Files.list(var3)) {
+                  var4 = ((java.util.stream.Stream<Path>)(Object)var5).filter(var0x -> Files.isRegularFile(var0x)).sorted().toList();
+               }
+
+               for (Path var6 : (Iterable<Path>)(Object)var4) {
+                  var0 = mix(var0, var6.getFileName().toString());
+                  var0 ^= Files.size(var6);
+                  var0 *= 1099511628211L;
+                  var0 ^= Files.getLastModifiedTime(var6).toMillis();
+                  var0 *= 1099511628211L;
+               }
+
+               return var0;
+            }
+         } catch (Throwable var10) {
+            return mix(var0, "unavailable:" + var2);
+         }
+      } else {
+         return var0;
+      }
+   }
+
+   private static String resolveConfigPath() throws ReflectiveOperationException {
+      Field var0 = configPath;
+      if (var0 == null) {
+         synchronized (HugeTreeCacheLifecycle.class) {
+            var0 = configPath;
+            if (var0 == null) {
+               Class var2 = Class.forName("tannyjung.tanshugetrees_core.Core");
+               var0 = var2.getDeclaredField("path_config");
+               var0.setAccessible(true);
+               configPath = var0;
+            }
+         }
+      }
+
+      return String.valueOf(var0.get(null));
+   }
+
+   private static long mix(long var0, String var2) {
+      String var3 = var2 == null ? "<null>" : var2;
+
+      for (int var4 = 0; var4 < var3.length(); var4++) {
+         var0 ^= (long)var3.charAt(var4);
+         var0 *= 1099511628211L;
+      }
+
+      return var0;
+   }
 }
-

@@ -1,6 +1,3 @@
-/*
- * Decompiled with CFR 0.152.
- */
 package local.plaincraftchunkyautogen;
 
 import java.lang.invoke.MethodHandle;
@@ -14,370 +11,383 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import local.plaincraftchunkyautogen.TreeBodyBudget;
 
 public final class TreeShapeBlueprintCache {
-    private static final ConcurrentHashMap<String, Blueprint> BLUEPRINTS = new ConcurrentHashMap();
-    private static final ConcurrentLinkedDeque<IndexEntry> INDEX_ORDER = new ConcurrentLinkedDeque();
-    private static final AtomicInteger INDEX_COUNT = new AtomicInteger();
-    private static final int MAX_INDEXES = 64;
-    private static final ThreadLocal<PlacementContext> CURRENT = new ThreadLocal();
-    private static final AtomicLong BLUEPRINT_HITS = new AtomicLong();
-    private static final AtomicLong BLUEPRINT_MISSES = new AtomicLong();
-    private static final AtomicLong INDEX_HITS = new AtomicLong();
-    private static final AtomicLong INDEX_MISSES = new AtomicLong();
-    private static final AtomicLong ORIENTATION_HITS = new AtomicLong();
-    private static final AtomicLong ORIENTATION_MISSES = new AtomicLong();
-    private static final AtomicLong ORIENTATION_NANOS = new AtomicLong();
-    private static final AtomicLong BUILD_NANOS = new AtomicLong();
-    private static final AtomicLong RAW_RECORDS = new AtomicLong();
-    private static final AtomicLong SHARD_RECORDS = new AtomicLong();
-    private static volatile MethodHandle shapeDataMethod;
+   private static final ConcurrentHashMap<String, TreeShapeBlueprintCache.Blueprint> BLUEPRINTS = new ConcurrentHashMap<>();
+   private static final ConcurrentLinkedDeque<TreeShapeBlueprintCache.IndexEntry> INDEX_ORDER = new ConcurrentLinkedDeque<>();
+   private static final AtomicInteger INDEX_COUNT = new AtomicInteger();
+   private static final int MAX_INDEXES = 64;
+   private static final ThreadLocal<TreeShapeBlueprintCache.PlacementContext> CURRENT = new ThreadLocal<>();
+   private static final AtomicLong BLUEPRINT_HITS = new AtomicLong();
+   private static final AtomicLong BLUEPRINT_MISSES = new AtomicLong();
+   private static final AtomicLong INDEX_HITS = new AtomicLong();
+   private static final AtomicLong INDEX_MISSES = new AtomicLong();
+   private static final AtomicLong ORIENTATION_HITS = new AtomicLong();
+   private static final AtomicLong ORIENTATION_MISSES = new AtomicLong();
+   private static final AtomicLong ORIENTATION_NANOS = new AtomicLong();
+   private static final AtomicLong BUILD_NANOS = new AtomicLong();
+   private static final AtomicLong RAW_RECORDS = new AtomicLong();
+   private static final AtomicLong SHARD_RECORDS = new AtomicLong();
+   private static volatile MethodHandle shapeDataMethod;
 
-    private TreeShapeBlueprintCache() {
-    }
+   private TreeShapeBlueprintCache() {
+   }
 
-    public static void begin(int n, int n2, int n3, int n4, int n5, int n6, int n7, int n8) {
-        CURRENT.set(new PlacementContext(n, n2, n3, n4, n5, n6, n7, n8));
-    }
+   public static void begin(int var0, int var1, int var2, int var3, int var4, int var5, int var6, int var7) {
+      CURRENT.set(new TreeShapeBlueprintCache.PlacementContext(var0, var1, var2, var3, var4, var5, var6, var7));
+   }
 
-    public static void end() {
-        CURRENT.remove();
-        TreeBodyBudget.release();
-    }
+   public static void end() {
+      CURRENT.remove();
+      TreeBodyBudget.release();
+   }
 
-    public static short[] shapeData(String string) {
-        Object object;
-        PlacementContext placementContext = CURRENT.get();
-        if (placementContext == null || placementContext.deadTreeLevel != 0) {
-            short[] sArray = TreeShapeBlueprintCache.rawShapeData(string);
-            TreeBodyBudget.acquireRecords((long)sArray.length / 4L);
-            return sArray;
-        }
-        Blueprint blueprint = BLUEPRINTS.get(string);
-        if (blueprint == null) {
-            long l = System.nanoTime();
-            Blueprint blueprint2 = Blueprint.compile(TreeShapeBlueprintCache.rawShapeData(string));
-            Blueprint blueprint3 = BLUEPRINTS.putIfAbsent(string, blueprint2);
-            Blueprint blueprint4 = blueprint = blueprint3 == null ? blueprint2 : blueprint3;
-            if (blueprint3 == null) {
-                BLUEPRINT_MISSES.incrementAndGet();
-                BUILD_NANOS.addAndGet(System.nanoTime() - l);
-                RAW_RECORDS.addAndGet(blueprint2.recordCount());
+   public static short[] shapeData(String var0) {
+      TreeShapeBlueprintCache.PlacementContext var1 = CURRENT.get();
+      if (var1 != null && var1.deadTreeLevel == 0) {
+         TreeShapeBlueprintCache.Blueprint var9 = BLUEPRINTS.get(var0);
+         if (var9 == null) {
+            long var3 = System.nanoTime();
+            TreeShapeBlueprintCache.Blueprint var5 = TreeShapeBlueprintCache.Blueprint.compile(rawShapeData(var0));
+            TreeShapeBlueprintCache.Blueprint var6 = BLUEPRINTS.putIfAbsent(var0, var5);
+            var9 = var6 == null ? var5 : var6;
+            if (var6 == null) {
+               BLUEPRINT_MISSES.incrementAndGet();
+               BUILD_NANOS.addAndGet(System.nanoTime() - var3);
+               RAW_RECORDS.addAndGet((long)var5.recordCount());
             } else {
-                BLUEPRINT_HITS.incrementAndGet();
+               BLUEPRINT_HITS.incrementAndGet();
             }
-        } else {
+         } else {
             BLUEPRINT_HITS.incrementAndGet();
-        }
-        TransformKey transformKey = new TransformKey(placementContext.rotation, placementContext.mirrored, placementContext.fallenDirection, Math.floorMod(placementContext.centerX, 16), Math.floorMod(placementContext.centerZ, 16));
-        TransformIndex transformIndex = blueprint.indexes.get(transformKey);
-        if (transformIndex == null) {
-            long l = System.nanoTime();
-            object = blueprint.buildIndex(transformKey);
-            TransformIndex transformIndex2 = blueprint.indexes.putIfAbsent(transformKey, (TransformIndex)object);
-            TransformIndex transformIndex3 = transformIndex = transformIndex2 == null ? object : transformIndex2;
-            if (transformIndex2 == null) {
-                INDEX_MISSES.incrementAndGet();
-                BUILD_NANOS.addAndGet(System.nanoTime() - l);
-                TreeShapeBlueprintCache.registerIndex(blueprint, transformKey, (TransformIndex)object);
+         }
+
+         TreeShapeBlueprintCache.TransformKey var10 = new TreeShapeBlueprintCache.TransformKey(
+            var1.rotation, var1.mirrored, var1.fallenDirection, Math.floorMod(var1.centerX, 16), Math.floorMod(var1.centerZ, 16)
+         );
+         TreeShapeBlueprintCache.TransformIndex var4 = var9.indexes.get(var10);
+         if (var4 == null) {
+            long var11 = System.nanoTime();
+            TreeShapeBlueprintCache.TransformIndex var7 = var9.buildIndex(var10);
+            TreeShapeBlueprintCache.TransformIndex var8 = var9.indexes.putIfAbsent(var10, var7);
+            var4 = var8 == null ? var7 : var8;
+            if (var8 == null) {
+               INDEX_MISSES.incrementAndGet();
+               BUILD_NANOS.addAndGet(System.nanoTime() - var11);
+               registerIndex(var9, var10, var7);
             } else {
-                INDEX_HITS.incrementAndGet();
+               INDEX_HITS.incrementAndGet();
             }
-        } else {
+         } else {
             INDEX_HITS.incrementAndGet();
-        }
-        int n = Math.floorDiv(placementContext.centerX, 16);
-        int n2 = Math.floorDiv(placementContext.centerZ, 16);
-        object = transformIndex.shards.get(TreeShapeBlueprintCache.pack(placementContext.chunkX - n, placementContext.chunkZ - n2));
-        if (object == null) {
-            return transformIndex.missSentinel;
-        }
-        SHARD_RECORDS.addAndGet((long)((Object)object).length / 4L);
-        TreeBodyBudget.acquireRecords((long)((Object)object).length / 4L);
-        return object;
-    }
+         }
 
-    public static void resetTelemetry() {
-        BLUEPRINT_HITS.set(0L);
-        BLUEPRINT_MISSES.set(0L);
-        INDEX_HITS.set(0L);
-        INDEX_MISSES.set(0L);
-        ORIENTATION_HITS.set(0L);
-        ORIENTATION_MISSES.set(0L);
-        ORIENTATION_NANOS.set(0L);
-        BUILD_NANOS.set(0L);
-        RAW_RECORDS.set(0L);
-        SHARD_RECORDS.set(0L);
-    }
+         int var12 = Math.floorDiv(var1.centerX, 16);
+         int var13 = Math.floorDiv(var1.centerZ, 16);
+         short[] var14 = var4.shards.get(pack(var1.chunkX - var12, var1.chunkZ - var13));
+         if (var14 == null) {
+            return var4.missSentinel;
+         } else {
+            SHARD_RECORDS.addAndGet((long)var14.length / 4L);
+            TreeBodyBudget.acquireRecords((long)var14.length / 4L);
+            return var14;
+         }
+      } else {
+         short[] var2 = rawShapeData(var0);
+         TreeBodyBudget.acquireRecords((long)var2.length / 4L);
+         return var2;
+      }
+   }
 
-    public static void clear() {
-        CURRENT.remove();
-        BLUEPRINTS.clear();
-        INDEX_ORDER.clear();
-        INDEX_COUNT.set(0);
-    }
+   public static void resetTelemetry() {
+      BLUEPRINT_HITS.set(0L);
+      BLUEPRINT_MISSES.set(0L);
+      INDEX_HITS.set(0L);
+      INDEX_MISSES.set(0L);
+      ORIENTATION_HITS.set(0L);
+      ORIENTATION_MISSES.set(0L);
+      ORIENTATION_NANOS.set(0L);
+      BUILD_NANOS.set(0L);
+      RAW_RECORDS.set(0L);
+      SHARD_RECORDS.set(0L);
+   }
 
-    public static long blueprintHits() {
-        return BLUEPRINT_HITS.get();
-    }
+   public static void clear() {
+      CURRENT.remove();
+      BLUEPRINTS.clear();
+      INDEX_ORDER.clear();
+      INDEX_COUNT.set(0);
+   }
 
-    public static long blueprintMisses() {
-        return BLUEPRINT_MISSES.get();
-    }
+   public static long blueprintHits() {
+      return BLUEPRINT_HITS.get();
+   }
 
-    public static long indexHits() {
-        return INDEX_HITS.get();
-    }
+   public static long blueprintMisses() {
+      return BLUEPRINT_MISSES.get();
+   }
 
-    public static long indexMisses() {
-        return INDEX_MISSES.get();
-    }
+   public static long indexHits() {
+      return INDEX_HITS.get();
+   }
 
-    public static long orientationHits() {
-        return ORIENTATION_HITS.get();
-    }
+   public static long indexMisses() {
+      return INDEX_MISSES.get();
+   }
 
-    public static long orientationMisses() {
-        return ORIENTATION_MISSES.get();
-    }
+   public static long orientationHits() {
+      return ORIENTATION_HITS.get();
+   }
 
-    public static long orientationNanos() {
-        return ORIENTATION_NANOS.get();
-    }
+   public static long orientationMisses() {
+      return ORIENTATION_MISSES.get();
+   }
 
-    public static long buildNanos() {
-        return BUILD_NANOS.get();
-    }
+   public static long orientationNanos() {
+      return ORIENTATION_NANOS.get();
+   }
 
-    public static long rawRecords() {
-        return RAW_RECORDS.get();
-    }
+   public static long buildNanos() {
+      return BUILD_NANOS.get();
+   }
 
-    public static long shardRecords() {
-        return SHARD_RECORDS.get();
-    }
+   public static long rawRecords() {
+      return RAW_RECORDS.get();
+   }
 
-    public static int cachedBlueprints() {
-        return BLUEPRINTS.size();
-    }
+   public static long shardRecords() {
+      return SHARD_RECORDS.get();
+   }
 
-    private static short[] rawShapeData(String string) {
-        try {
-            MethodHandle methodHandle = shapeDataMethod;
-            if (methodHandle == null) {
-                methodHandle = TreeShapeBlueprintCache.resolveShapeDataMethod();
-            }
-            return methodHandle.invokeExact(string);
-        }
-        catch (Throwable throwable) {
-            throw TreeShapeBlueprintCache.propagate(throwable);
-        }
-    }
+   public static int cachedBlueprints() {
+      return BLUEPRINTS.size();
+   }
 
-    private static synchronized MethodHandle resolveShapeDataMethod() throws ReflectiveOperationException {
-        if (shapeDataMethod == null) {
-            Class<?> clazz = Class.forName("tannyjung.tanshugetrees_handcode.systems.Caches$TreeShape");
-            Method method = clazz.getDeclaredMethod("getTreeShapeData", String.class);
-            method.setAccessible(true);
-            shapeDataMethod = MethodHandles.lookup().unreflect(method).asType(MethodType.methodType(short[].class, String.class));
-        }
-        return shapeDataMethod;
-    }
+   private static short[] rawShapeData(String var0) {
+      try {
+         MethodHandle var1 = shapeDataMethod;
+         if (var1 == null) {
+            var1 = resolveShapeDataMethod();
+         }
 
-    private static RuntimeException propagate(Throwable throwable) {
-        if (throwable instanceof RuntimeException) {
-            RuntimeException runtimeException = (RuntimeException)throwable;
-            return runtimeException;
-        }
-        if (throwable instanceof Error) {
-            Error error = (Error)throwable;
-            throw error;
-        }
-        return new RuntimeException(throwable);
-    }
+         return (short[])var1.invokeExact((String)var0);
+      } catch (Throwable var2) {
+         throw propagate(var2);
+      }
+   }
 
-    private static long pack(int n, int n2) {
-        return (long)n << 32 ^ (long)n2 & 0xFFFFFFFFL;
-    }
+   private static synchronized MethodHandle resolveShapeDataMethod() throws ReflectiveOperationException {
+      if (shapeDataMethod == null) {
+         Class var0 = Class.forName("tannyjung.tanshugetrees_handcode.systems.Caches$TreeShape");
+         Method var1 = var0.getDeclaredMethod("getTreeShapeData", String.class);
+         var1.setAccessible(true);
+         shapeDataMethod = MethodHandles.lookup().unreflect(var1).asType(MethodType.methodType(short[].class, String.class));
+      }
 
-    private static long transformXZ(int n, int n2, int n3, OrientationKey orientationKey) {
-        int n4 = n;
-        int n5 = n2;
-        int n6 = n3;
-        if (orientationKey.rotation == 2) {
-            n4 = n3;
-            n6 = -n;
-        } else if (orientationKey.rotation == 3) {
-            n4 = -n;
-            n6 = -n3;
-        } else if (orientationKey.rotation == 4) {
-            n4 = -n3;
-            n6 = n;
-        }
-        if (orientationKey.mirrored == 1) {
-            n4 = -n4;
-        } else if (orientationKey.mirrored == 2) {
-            n6 = -n6;
-        }
-        int n7 = n4;
-        int n8 = n5;
-        int n9 = n6;
-        if (orientationKey.fallenDirection == 1) {
-            n5 = n7;
-            n4 = n8;
-        } else if (orientationKey.fallenDirection == 2) {
-            n5 = n9;
-            n6 = n8;
-        } else if (orientationKey.fallenDirection == 3) {
-            n5 = n7;
-            n4 = -n8;
-        } else if (orientationKey.fallenDirection == 4) {
-            n5 = n9;
-            n6 = -n8;
-        }
-        return (long)n4 << 32 ^ (long)n6 & 0xFFFFFFFFL;
-    }
+      return shapeDataMethod;
+   }
 
-    private static void registerIndex(Blueprint blueprint, TransformKey transformKey, TransformIndex transformIndex) {
-        INDEX_ORDER.addLast(new IndexEntry(blueprint, transformKey, transformIndex));
-        INDEX_COUNT.incrementAndGet();
-        while (INDEX_COUNT.get() > 64) {
-            IndexEntry indexEntry = INDEX_ORDER.pollFirst();
-            if (indexEntry == null) {
-                return;
-            }
-            if (!indexEntry.blueprint.indexes.remove(indexEntry.key, indexEntry.index)) continue;
+   private static RuntimeException propagate(Throwable var0) {
+      if (var0 instanceof RuntimeException) {
+         return (RuntimeException)var0;
+      } else if (var0 instanceof Error var1) {
+         throw var1;
+      } else {
+         return new RuntimeException(var0);
+      }
+   }
+
+   private static long pack(int var0, int var1) {
+      return (long)var0 << 32 ^ (long)var1 & 4294967295L;
+   }
+
+   private static long transformXZ(int var0, int var1, int var2, TreeShapeBlueprintCache.OrientationKey var3) {
+      int var4 = var0;
+      int var6 = var2;
+      if (var3.rotation == 2) {
+         var4 = var2;
+         var6 = -var0;
+      } else if (var3.rotation == 3) {
+         var4 = -var0;
+         var6 = -var2;
+      } else if (var3.rotation == 4) {
+         var4 = -var2;
+         var6 = var0;
+      }
+
+      if (var3.mirrored == 1) {
+         var4 = -var4;
+      } else if (var3.mirrored == 2) {
+         var6 = -var6;
+      }
+
+      if (var3.fallenDirection == 1) {
+         var4 = var1;
+      } else if (var3.fallenDirection == 2) {
+         var6 = var1;
+      } else if (var3.fallenDirection == 3) {
+         var4 = -var1;
+      } else if (var3.fallenDirection == 4) {
+         var6 = -var1;
+      }
+
+      return (long)var4 << 32 ^ (long)var6 & 4294967295L;
+   }
+
+   private static void registerIndex(
+      TreeShapeBlueprintCache.Blueprint var0, TreeShapeBlueprintCache.TransformKey var1, TreeShapeBlueprintCache.TransformIndex var2
+   ) {
+      INDEX_ORDER.addLast(new TreeShapeBlueprintCache.IndexEntry(var0, var1, var2));
+      INDEX_COUNT.incrementAndGet();
+
+      while (INDEX_COUNT.get() > 64) {
+         TreeShapeBlueprintCache.IndexEntry var3 = INDEX_ORDER.pollFirst();
+         if (var3 == null) {
+            return;
+         }
+
+         if (var3.blueprint.indexes.remove(var3.key, var3.index)) {
             INDEX_COUNT.decrementAndGet();
-        }
-    }
+         }
+      }
+   }
 
-    private record PlacementContext(int chunkX, int chunkZ, int centerX, int centerZ, int rotation, int mirrored, int fallenDirection, int deadTreeLevel) {
-    }
+   private static final class Blueprint {
+      private static final short[] EMPTY = new short[0];
+      private final short[] types;
+      private final short[] x;
+      private final short[] y;
+      private final short[] z;
+      private final ConcurrentHashMap<TreeShapeBlueprintCache.TransformKey, TreeShapeBlueprintCache.TransformIndex> indexes = new ConcurrentHashMap<>();
+      private final ConcurrentHashMap<TreeShapeBlueprintCache.OrientationKey, TreeShapeBlueprintCache.OrientedGeometry> orientations = new ConcurrentHashMap<>();
 
-    private static final class Blueprint {
-        private static final short[] EMPTY = new short[0];
-        private final short[] types;
-        private final short[] x;
-        private final short[] y;
-        private final short[] z;
-        private final ConcurrentHashMap<TransformKey, TransformIndex> indexes = new ConcurrentHashMap();
-        private final ConcurrentHashMap<OrientationKey, OrientedGeometry> orientations = new ConcurrentHashMap();
+      private Blueprint(short[] var1, short[] var2, short[] var3, short[] var4) {
+         this.types = var1;
+         this.x = var2;
+         this.y = var3;
+         this.z = var4;
+      }
 
-        private Blueprint(short[] sArray, short[] sArray2, short[] sArray3, short[] sArray4) {
-            this.types = sArray;
-            this.x = sArray2;
-            this.y = sArray3;
-            this.z = sArray4;
-        }
+      private static TreeShapeBlueprintCache.Blueprint compile(short[] var0) {
+         if (var0 != null && var0.length != 0 && var0.length % 4 == 0) {
+            int var1 = var0.length / 4;
+            short[] var2 = new short[var1];
+            short[] var3 = new short[var1];
+            short[] var4 = new short[var1];
+            short[] var5 = new short[var1];
+            int var6 = 0;
 
-        private static Blueprint compile(short[] sArray) {
-            if (sArray == null || sArray.length == 0 || sArray.length % 4 != 0) {
-                return new Blueprint(EMPTY, EMPTY, EMPTY, EMPTY);
+            for (int var7 = 0; var6 < var1; var6++) {
+               var2[var6] = var0[var7++];
+               var3[var6] = var0[var7++];
+               var4[var6] = var0[var7++];
+               var5[var6] = var0[var7++];
             }
-            int n = sArray.length / 4;
-            short[] sArray2 = new short[n];
-            short[] sArray3 = new short[n];
-            short[] sArray4 = new short[n];
-            short[] sArray5 = new short[n];
-            int n2 = 0;
-            for (int i = 0; i < n; ++i) {
-                sArray2[i] = sArray[n2++];
-                sArray3[i] = sArray[n2++];
-                sArray4[i] = sArray[n2++];
-                sArray5[i] = sArray[n2++];
-            }
-            return new Blueprint(sArray2, sArray3, sArray4, sArray5);
-        }
 
-        private int recordCount() {
-            return this.types.length;
-        }
+            return new TreeShapeBlueprintCache.Blueprint(var2, var3, var4, var5);
+         } else {
+            return new TreeShapeBlueprintCache.Blueprint(EMPTY, EMPTY, EMPTY, EMPTY);
+         }
+      }
 
-        private TransformIndex buildIndex(TransformKey transformKey) {
-            Object object;
-            OrientationKey orientationKey = new OrientationKey(transformKey.rotation, transformKey.mirrored, transformKey.fallenDirection);
-            OrientedGeometry orientedGeometry = this.orientations.get(orientationKey);
-            if (orientedGeometry == null) {
-                long l2 = System.nanoTime();
-                object = this.buildOrientation(orientationKey);
-                OrientedGeometry orientedGeometry2 = this.orientations.putIfAbsent(orientationKey, (OrientedGeometry)object);
-                OrientedGeometry orientedGeometry3 = orientedGeometry = orientedGeometry2 == null ? object : orientedGeometry2;
-                if (orientedGeometry2 == null) {
-                    ORIENTATION_MISSES.incrementAndGet();
-                    ORIENTATION_NANOS.addAndGet(System.nanoTime() - l2);
-                } else {
-                    ORIENTATION_HITS.incrementAndGet();
-                }
+      private int recordCount() {
+         return this.types.length;
+      }
+
+      private TreeShapeBlueprintCache.TransformIndex buildIndex(TreeShapeBlueprintCache.TransformKey var1) {
+         TreeShapeBlueprintCache.OrientationKey var2 = new TreeShapeBlueprintCache.OrientationKey(var1.rotation, var1.mirrored, var1.fallenDirection);
+         TreeShapeBlueprintCache.OrientedGeometry var3 = this.orientations.get(var2);
+         if (var3 == null) {
+            long var4 = System.nanoTime();
+            TreeShapeBlueprintCache.OrientedGeometry var6 = this.buildOrientation(var2);
+            TreeShapeBlueprintCache.OrientedGeometry var7 = this.orientations.putIfAbsent(var2, var6);
+            var3 = var7 == null ? var6 : var7;
+            if (var7 == null) {
+               TreeShapeBlueprintCache.ORIENTATION_MISSES.incrementAndGet();
+               TreeShapeBlueprintCache.ORIENTATION_NANOS.addAndGet(System.nanoTime() - var4);
             } else {
-                ORIENTATION_HITS.incrementAndGet();
+               TreeShapeBlueprintCache.ORIENTATION_HITS.incrementAndGet();
             }
-            HashMap<Long, ShortBuilder> hashMap = new HashMap<Long, ShortBuilder>();
-            for (int i = 0; i < this.types.length; ++i) {
-                int n = orientedGeometry.x[i];
-                int n2 = orientedGeometry.z[i];
-                int n3 = Math.floorDiv(transformKey.centerLocalX + n, 16);
-                int n4 = Math.floorDiv(transformKey.centerLocalZ + n2, 16);
-                hashMap.computeIfAbsent(TreeShapeBlueprintCache.pack(n3, n4), l -> new ShortBuilder()).add(this.types[i], this.x[i], this.y[i], this.z[i]);
+         } else {
+            TreeShapeBlueprintCache.ORIENTATION_HITS.incrementAndGet();
+         }
+
+         HashMap<Long, TreeShapeBlueprintCache.ShortBuilder> var10 = new HashMap<>();
+
+         for (int var5 = 0; var5 < this.types.length; var5++) {
+            int var12 = var3.x[var5];
+            int var14 = var3.z[var5];
+            int var8 = Math.floorDiv(var1.centerLocalX + var12, 16);
+            int var9 = Math.floorDiv(var1.centerLocalZ + var14, 16);
+            var10.computeIfAbsent(TreeShapeBlueprintCache.pack(var8, var9), var0 -> new TreeShapeBlueprintCache.ShortBuilder())
+               .add(this.types[var5], this.x[var5], this.y[var5], this.z[var5]);
+         }
+
+         HashMap<Long, short[]> var11 = new HashMap<>(var10.size());
+         var10.forEach((Long var1x, TreeShapeBlueprintCache.ShortBuilder var2x) -> var11.put(var1x, var2x.toArray()));
+         short[] var13 = EMPTY;
+
+         for (short[] var16 : (Iterable<short[]>)(Object)var11.values()) {
+            if (var16.length >= 4) {
+               var13 = Arrays.copyOf(var16, 4);
+               break;
             }
-            HashMap hashMap2 = new HashMap(hashMap.size());
-            hashMap.forEach((l, shortBuilder) -> hashMap2.put(l, shortBuilder.toArray()));
-            object = EMPTY;
-            for (short[] sArray : hashMap2.values()) {
-                if (sArray.length < 4) continue;
-                object = Arrays.copyOf(sArray, 4);
-                break;
-            }
-            return new TransformIndex(Map.copyOf(hashMap2), (short[])object);
-        }
+         }
 
-        private OrientedGeometry buildOrientation(OrientationKey orientationKey) {
-            int[] nArray = new int[this.types.length];
-            int[] nArray2 = new int[this.types.length];
-            for (int i = 0; i < this.types.length; ++i) {
-                long l = TreeShapeBlueprintCache.transformXZ(this.x[i], this.y[i], this.z[i], orientationKey);
-                nArray[i] = (int)(l >> 32);
-                nArray2[i] = (int)l;
-            }
-            return new OrientedGeometry(nArray, nArray2);
-        }
-    }
+         return new TreeShapeBlueprintCache.TransformIndex(Map.copyOf(var11), var13);
+      }
 
-    private record TransformKey(int rotation, int mirrored, int fallenDirection, int centerLocalX, int centerLocalZ) {
-    }
+      private TreeShapeBlueprintCache.OrientedGeometry buildOrientation(TreeShapeBlueprintCache.OrientationKey var1) {
+         int[] var2 = new int[this.types.length];
+         int[] var3 = new int[this.types.length];
 
-    private record TransformIndex(Map<Long, short[]> shards, short[] missSentinel) {
-    }
+         for (int var4 = 0; var4 < this.types.length; var4++) {
+            long var5 = TreeShapeBlueprintCache.transformXZ(this.x[var4], this.y[var4], this.z[var4], var1);
+            var2[var4] = (int)(var5 >> 32);
+            var3[var4] = (int)var5;
+         }
 
-    private record OrientationKey(int rotation, int mirrored, int fallenDirection) {
-    }
+         return new TreeShapeBlueprintCache.OrientedGeometry(var2, var3);
+      }
+   }
 
-    private record IndexEntry(Blueprint blueprint, TransformKey key, TransformIndex index) {
-    }
+   private static record IndexEntry(
+      TreeShapeBlueprintCache.Blueprint blueprint, TreeShapeBlueprintCache.TransformKey key, TreeShapeBlueprintCache.TransformIndex index
+   ) {
+   }
 
-    private record OrientedGeometry(int[] x, int[] z) {
-    }
+   private static record OrientationKey(int rotation, int mirrored, int fallenDirection) {
+   }
 
-    private static final class ShortBuilder {
-        private short[] values = new short[256];
-        private int size;
+   private static record OrientedGeometry(int[] x, int[] z) {
+   }
 
-        private ShortBuilder() {
-        }
+   private static record PlacementContext(int chunkX, int chunkZ, int centerX, int centerZ, int rotation, int mirrored, int fallenDirection, int deadTreeLevel) {
+   }
 
-        private void add(short s, short s2, short s3, short s4) {
-            if (this.size + 4 > this.values.length) {
-                this.values = Arrays.copyOf(this.values, this.values.length * 2);
-            }
-            this.values[this.size++] = s;
-            this.values[this.size++] = s2;
-            this.values[this.size++] = s3;
-            this.values[this.size++] = s4;
-        }
+   private static final class ShortBuilder {
+      private short[] values = new short[256];
+      private int size;
 
-        private short[] toArray() {
-            return Arrays.copyOf(this.values, this.size);
-        }
-    }
+      void add(short var1, short var2, short var3, short var4) {
+         if (this.size + 4 > this.values.length) {
+            this.values = Arrays.copyOf(this.values, this.values.length * 2);
+         }
+
+         this.values[this.size++] = var1;
+         this.values[this.size++] = var2;
+         this.values[this.size++] = var3;
+         this.values[this.size++] = var4;
+      }
+
+      private short[] toArray() {
+         return Arrays.copyOf(this.values, this.size);
+      }
+   }
+
+   private static record TransformIndex(Map<Long, short[]> shards, short[] missSentinel) {
+   }
+
+   private static record TransformKey(int rotation, int mirrored, int fallenDirection, int centerLocalX, int centerLocalZ) {
+   }
 }
-

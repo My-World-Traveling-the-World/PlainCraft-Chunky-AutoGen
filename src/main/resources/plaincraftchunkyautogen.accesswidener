@@ -1,0 +1,6 @@
+accessWidener v2 named
+
+# 2026-10-31：SurfaceRules.SurfaceRule 是 protected 嵌套接口，而我们自己的
+# PlainCraftBiomeFilteredSequenceRule 必须实现它才能替换地表规则序列。
+# 反编译源码本来就 implements 它，只有可见性挡路，所以用 AW 打开。
+accessible class net/minecraft/world/level/levelgen/SurfaceRules$SurfaceRule
