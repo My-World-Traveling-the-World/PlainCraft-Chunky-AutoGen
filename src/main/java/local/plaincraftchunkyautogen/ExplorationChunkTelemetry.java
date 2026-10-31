@@ -90,7 +90,16 @@ implements ModInitializer {
         int n2 = VoxyChunkyBackpressure.currentBacklog();
         int n3 = VoxySaveBackpressure.currentBacklog();
         boolean bl = AdaptiveChunkController.hasActiveTasks();
-        System.out.println("[PlainCraft Runtime Telemetry] reason=" + string + ", chunky=" + bl + ", heap=" + ExplorationChunkTelemetry.mib(memoryUsage.getUsed()) + "/" + ExplorationChunkTelemetry.mib(memoryUsage.getCommitted()) + "/" + ExplorationChunkTelemetry.mib(memoryUsage.getMax()) + " MiB, nonHeap=" + ExplorationChunkTelemetry.mib(memoryUsage2.getUsed()) + " MiB, direct=" + ExplorationChunkTelemetry.mib(l) + " MiB, voxyOutstanding=" + n + ", voxyIngestBacklog=" + n2 + ", voxySaveBacklog=" + n3 + ", vssServer=" + vssSnapshot.serverActive + ", vssPlayers=" + vssSnapshot.serverPlayers + ", vssActiveGen=" + vssSnapshot.activeGeneration + ", vssSubmitted=" + vssSnapshot.totalSubmitted + ", vssCompleted=" + vssSnapshot.totalCompleted + ", vssTimeouts=" + vssSnapshot.totalTimeouts + ", vssClient=" + vssSnapshot.clientEnabled + ", vssCache=" + vssSnapshot.clientCache + ", vssPending=" + vssSnapshot.clientPending + ", vssQueue=" + vssSnapshot.clientQueue + ", vssDirty=" + vssSnapshot.clientDirty + ", vssReceiveRate=" + ExplorationChunkTelemetry.formatRate(vssSnapshot.receiveRate) + ", vssRequestRate=" + ExplorationChunkTelemetry.formatRate(vssSnapshot.requestRate) + ", vssColumnQueue=" + vssSnapshot.clientColumnQueue + "/8000, vssMissingVanilla=" + vssSnapshot.missingVanilla + ", vssBudget=" + vssSnapshot.lastBudget + ", vssRing=" + vssSnapshot.confirmedRing + "/" + vssSnapshot.scanRing + "/" + vssSnapshot.lodDistance + ", vssNotGenerated=" + vssSnapshot.totalNotGenerated + ", vssRateLimited=" + vssSnapshot.totalRateLimited);
+        System.out.println("[PlainCraft Runtime Telemetry] reason=" + string + ", chunky=" + bl + ", heap=" + ExplorationChunkTelemetry.mib(memoryUsage.getUsed()) + "/" + ExplorationChunkTelemetry.mib(memoryUsage.getCommitted()) + "/" + ExplorationChunkTelemetry.mib(memoryUsage.getMax()) + " MiB, nonHeap=" + ExplorationChunkTelemetry.mib(memoryUsage2.getUsed()) + " MiB, direct=" + ExplorationChunkTelemetry.mib(l) + " MiB, voxyOutstanding=" + n + ", voxyIngestBacklog=" + n2 + ", voxySaveBacklog=" + n3 + ", vssServer=" + vssSnapshot.serverState + ", vssClient=" + vssSnapshot.clientState + ", vssColumns=" + vssSnapshot.clientColumns + ", vssDropped=" + vssSnapshot.clientDropped + ", vssLodDistance=" + vssSnapshot.lodDistance);
+        // VSS 自带的诊断串单独一行打印：它们是 VSS 官方维护的权威汇总，比在本模组里
+        // 逐个反射内部字段可靠得多（旧实现反射的是 dev.micr.vss，本实例根本没有这个包）。
+        if (!vssSnapshot.serverDiagnostics.isEmpty()) {
+            System.out.println("[PlainCraft VSS Telemetry] side=server " + vssSnapshot.serverDiagnostics);
+        }
+        if (!vssSnapshot.clientDiagnostics.isEmpty()) {
+            System.out.println("[PlainCraft VSS Telemetry] side=client " + vssSnapshot.clientDiagnostics);
+        }
+
         for (ServerLevel serverLevel : minecraftServer.method_3738()) {
             if (serverLevel == null) continue;
             ExplorationChunkTelemetry.sampleDimension(serverLevel, string);
@@ -142,10 +151,31 @@ implements ModInitializer {
         return String.format(Locale.ROOT, "%.1f/s", d);
     }
 
+    /**
+     * 2026-10-31：改成只消费 VSS 的公开 API。
+     *
+     * <p>旧实现反射 {@code dev.micr.vss.networking.client.VSSClientNetworking}（另有一个
+     * 源码已丢失的 {@code VssGroundDiag} 用 {@code dev.baimiao.vsspatch}），本实例里这两个
+     * 包都不存在 —— 部署件里唯一的 LOD 传输是 {@code voxy-server-side-fabric.jar}，包名
+     * {@code dev.xantha.vss}。所以旧实现每 60 秒打印的那一长串 {@code vssXxx=} 全是
+     * {@code -1}，属于误导性诊断（比无声更糟）。</p>
+     *
+     * <p>现在只用文档化的公开面：
+     * {@code VSSServerNetworking.hasRegisteredPlayers()/diagnostics()} 与
+     * {@code VSSClientNetworking.isServerEnabled()/getColumnsReceived()/
+     * getColumnsDropped()/getEffectiveLodDistanceChunks()/diagnostics()}。
+     * 拿不到的字段就干脆不打，而不是打一个假值。</p>
+     */
     private static final class VssReflection {
+        private static final String SERVER_CLASS = "dev.xantha.vss.networking.server.VSSServerNetworking";
+        private static final String CLIENT_CLASS = "dev.xantha.vss.networking.client.VSSClientNetworking";
+
         private final boolean clientEnvironment = FabricLoader.getInstance().getEnvironmentType() == EnvType.CLIENT;
         private volatile boolean serverUnavailable;
         private volatile boolean clientUnavailable;
+        private volatile Class<?> serverType;
+        private volatile Class<?> clientType;
+        private volatile boolean absenceLogged;
 
         private VssReflection() {
         }
@@ -161,156 +191,107 @@ implements ModInitializer {
 
         private void readServer(VssSnapshot vssSnapshot) {
             if (this.serverUnavailable) {
+                vssSnapshot.serverState = "absent";
                 return;
             }
             try {
-                Class<?> clazz = Class.forName("dev.micr.vss.networking.server.VSSServerNetworking");
-                Object object = clazz.getMethod("getRequestService", new Class[0]).invoke(null, new Object[0]);
-                if (object == null) {
-                    return;
+                Class<?> clazz = this.serverType;
+                if (clazz == null) {
+                    clazz = Class.forName(SERVER_CLASS);
+                    this.serverType = clazz;
                 }
-                vssSnapshot.serverActive = true;
-                Object object2 = object.getClass().getMethod("getPlayers", new Class[0]).invoke(object, new Object[0]);
-                vssSnapshot.serverPlayers = VssReflection.sizeOf(object2);
-                Object object3 = object.getClass().getMethod("getGenerationService", new Class[0]).invoke(object, new Object[0]);
-                if (object3 != null) {
-                    vssSnapshot.activeGeneration = new FieldAccess("active").size(object3);
-                    vssSnapshot.totalSubmitted = VssReflection.number(object3, "getTotalSubmitted");
-                    vssSnapshot.totalCompleted = VssReflection.number(object3, "getTotalCompleted");
-                    vssSnapshot.totalTimeouts = VssReflection.number(object3, "getTotalTimeouts");
-                }
+                vssSnapshot.serverState = Boolean.TRUE.equals(clazz.getMethod("hasRegisteredPlayers").invoke(null)) ? "active" : "idle";
+                vssSnapshot.serverDiagnostics = VssReflection.text(clazz, "diagnostics");
             }
             catch (ClassNotFoundException classNotFoundException) {
                 this.serverUnavailable = true;
+                vssSnapshot.serverState = "absent";
+                this.logAbsence(SERVER_CLASS);
             }
-            catch (LinkageError | ReflectiveOperationException | RuntimeException throwable) {
-                // empty catch block
+            catch (ReflectiveOperationException | RuntimeException | LinkageError throwable) {
+                vssSnapshot.serverState = "error:" + throwable.getClass().getSimpleName();
             }
         }
 
         private void readClient(VssSnapshot vssSnapshot) {
             if (this.clientUnavailable) {
+                vssSnapshot.clientState = "absent";
                 return;
             }
             try {
-                Class<?> clazz = Class.forName("dev.micr.vss.networking.client.VSSClientNetworking");
-                vssSnapshot.clientEnabled = Boolean.TRUE.equals(clazz.getMethod("isServerEnabled", new Class[0]).invoke(null, new Object[0]));
-                Object object = clazz.getMethod("getRequestManager", new Class[0]).invoke(null, new Object[0]);
-                if (object == null) {
-                    return;
+                Class<?> clazz = this.clientType;
+                if (clazz == null) {
+                    clazz = Class.forName(CLIENT_CLASS);
+                    this.clientType = clazz;
                 }
-                vssSnapshot.clientCache = VssReflection.integer(object, "getReceivedColumnCount");
-                vssSnapshot.clientPending = VssReflection.integer(object, "getPendingCount");
-                vssSnapshot.clientQueue = VssReflection.integer(object, "getQueueRemaining");
-                vssSnapshot.clientDirty = VssReflection.integer(object, "getDirtyColumnCount");
-                vssSnapshot.receiveRate = VssReflection.decimal(object, "getReceiveRate");
-                vssSnapshot.requestRate = VssReflection.decimal(object, "getRequestRate");
-                // 2026-09-19 诊断增强：LOD 不出来时，必须能直接看到 VSS 预算被谁压掉。
-                vssSnapshot.clientColumnQueue = VssReflection.staticInteger(clazz, "getQueuedColumnCount");
-                vssSnapshot.missingVanilla = VssReflection.integer(object, "getMissingVanillaChunks");
-                vssSnapshot.lastBudget = VssReflection.integer(object, "getLastBudget");
-                vssSnapshot.confirmedRing = VssReflection.integer(object, "getConfirmedRing");
-                vssSnapshot.scanRing = VssReflection.integer(object, "getScanRing");
-                vssSnapshot.lodDistance = VssReflection.integer(object, "getEffectiveLodDistanceChunks");
-                vssSnapshot.totalNotGenerated = VssReflection.number(object, "getTotalNotGenerated");
-                vssSnapshot.totalRateLimited = VssReflection.number(object, "getTotalRateLimited");
+                vssSnapshot.clientState = Boolean.TRUE.equals(clazz.getMethod("isServerEnabled").invoke(null)) ? "enabled" : "disabled";
+                vssSnapshot.clientColumns = VssReflection.longValue(clazz, "getColumnsReceived");
+                vssSnapshot.clientDropped = VssReflection.longValue(clazz, "getColumnsDropped");
+                vssSnapshot.lodDistance = VssReflection.intValue(clazz, "getEffectiveLodDistanceChunks");
+                vssSnapshot.clientDiagnostics = VssReflection.text(clazz, "diagnostics");
             }
             catch (ClassNotFoundException classNotFoundException) {
                 this.clientUnavailable = true;
+                vssSnapshot.clientState = "absent";
+                this.logAbsence(CLIENT_CLASS);
             }
-            catch (LinkageError | ReflectiveOperationException | RuntimeException throwable) {
-                // empty catch block
+            catch (ReflectiveOperationException | RuntimeException | LinkageError throwable) {
+                vssSnapshot.clientState = "error:" + throwable.getClass().getSimpleName();
             }
         }
 
-        private static int sizeOf(Object object) {
-            if (object instanceof Map) {
-                Map map = (Map)object;
-                return map.size();
+        /** 类缺失只记一次：以前这类失败完全无声，正是错误包名能活很久的原因。 */
+        private void logAbsence(String className) {
+            if (this.absenceLogged) {
+                return;
             }
-            if (object instanceof Collection) {
-                Collection collection = (Collection)object;
-                return collection.size();
-            }
-            return -1;
+            this.absenceLogged = true;
+            System.out.println("[PlainCraft Chunky AutoGen] VSS class not found: " + className + " (that side's VSS LOD telemetry is disabled; this instance ships dev.xantha.vss).");
         }
 
-        /** 读取静态 getter，例如 {@code VSSClientNetworking.getQueuedColumnCount()}。 */
-        private static int staticInteger(Class<?> clazz, String string) {
+        private static long longValue(Class<?> clazz, String method) {
             try {
-                Object result = clazz.getMethod(string, new Class[0]).invoke(null, new Object[0]);
-                return result instanceof Number ? ((Number) result).intValue() : -1;
+                Object value = clazz.getMethod(method).invoke(null);
+                return value instanceof Number ? ((Number)value).longValue() : -1L;
             }
-            catch (ReflectiveOperationException | RuntimeException throwable) {
+            catch (ReflectiveOperationException | RuntimeException | LinkageError throwable) {
+                return -1L;
+            }
+        }
+
+        private static int intValue(Class<?> clazz, String method) {
+            try {
+                Object value = clazz.getMethod(method).invoke(null);
+                return value instanceof Number ? ((Number)value).intValue() : -1;
+            }
+            catch (ReflectiveOperationException | RuntimeException | LinkageError throwable) {
                 return -1;
             }
         }
 
-        private static int integer(Object object, String string) throws ReflectiveOperationException {
-            int n;
-            Object object2 = object.getClass().getMethod(string, new Class[0]).invoke(object, new Object[0]);
-            if (object2 instanceof Number) {
-                Number number = (Number)object2;
-                n = number.intValue();
-            } else {
-                n = -1;
+        private static String text(Class<?> clazz, String method) {
+            try {
+                Object value = clazz.getMethod(method).invoke(null);
+                return value == null ? "" : value.toString();
             }
-            return n;
-        }
-
-        private static long number(Object object, String string) throws ReflectiveOperationException {
-            long l;
-            Object object2 = object.getClass().getMethod(string, new Class[0]).invoke(object, new Object[0]);
-            if (object2 instanceof Number) {
-                Number number = (Number)object2;
-                l = number.longValue();
-            } else {
-                l = -1L;
+            catch (ReflectiveOperationException | RuntimeException | LinkageError throwable) {
+                return "";
             }
-            return l;
-        }
-
-        private static double decimal(Object object, String string) throws ReflectiveOperationException {
-            double d;
-            Object object2 = object.getClass().getMethod(string, new Class[0]).invoke(object, new Object[0]);
-            if (object2 instanceof Number) {
-                Number number = (Number)object2;
-                d = number.doubleValue();
-            } else {
-                d = -1.0;
-            }
-            return d;
         }
     }
 
     private static final class VssSnapshot {
-        private boolean serverActive;
-        private int serverPlayers = -1;
-        private int activeGeneration = -1;
-        private long totalSubmitted = -1L;
-        private long totalCompleted = -1L;
-        private long totalTimeouts = -1L;
-        private boolean clientEnabled;
-        private int clientCache = -1;
-        private int clientPending = -1;
-        private int clientQueue = -1;
-        private int clientDirty = -1;
-        private double receiveRate = -1.0;
-        private double requestRate = -1.0;
-        // 2026-09-19 诊断增强：用于定位「LOD 不出来」到底卡在预算哪一环。
-        private int clientColumnQueue = -1;
-        private int missingVanilla = -1;
-        private int lastBudget = -1;
-        private int confirmedRing = -1;
-        private int scanRing = -1;
+        private String serverState = "unknown";
+        private String clientState = "n/a";
+        private String serverDiagnostics = "";
+        private String clientDiagnostics = "";
+        private long clientColumns = -1L;
+        private long clientDropped = -1L;
         private int lodDistance = -1;
-        private long totalNotGenerated = -1L;
-        private long totalRateLimited = -1L;
 
         private VssSnapshot() {
         }
     }
-
     private static final class FieldAccess {
         private final String[] names;
         private volatile Class<?> ownerClass;
