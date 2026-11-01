@@ -16,7 +16,7 @@ public abstract class ChunkyOperatorCommandPermissionMixin {
    private static final int REQUIRED_PERMISSION_LEVEL = 2;
 
    @Redirect(
-      method = {"lambda$onInitialize$1"},
+      method = {"lambda$onInitialize$6"},
       at = @At(
          value = "INVOKE",
          target = "Lnet/minecraft/class_2170;method_9247(Ljava/lang/String;)Lcom/mojang/brigadier/builder/LiteralArgumentBuilder;"
