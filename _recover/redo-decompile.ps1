@@ -1,105 +1,76 @@
-# 把部署中的 jar 反编译成可读源码树
-#
-# 用途：这个工程的源码树是从已发布 jar 反编译重建的（原始源码已丢）。
-#       任何时候需要重新生成一份，跑这个脚本即可。
-#
-# 产出：_recover/src-recovered/  （169 个 .java，官方 Mojang 名字）
-#
-# 已知限制（2026-10-31 实测）：
-#   反编译出来的树**不能直接 gradlew build** —— 有两个不可自动消除的问题：
-#   ① Vineflower 不会为 `new ArrayList(...)` 推钻石泛型，会留 57 处裸类型，
-#      其中约 19 处会变成 "Object 无法转换为 X" 编译错误
-#   ② 约 198 处 class_NNNN / method_NNNN 残留（remap 解析不到的类型）
-#   所以这个树用于**阅读与参考**，改动用「单类补丁」流程（见 RECOVERY.md）
-
+# 0.7.39 部署 jar → 可读源码树（remap + CFR，Vineflower 作单文件兜底）
+# 幂等：只需 _recover/base/plaincraft-chunky-autogen-0.7.39.jar 存在即可重跑。
+# 2026-11-03 重写：CFR 优先（空 record 0 / 裸类型 0），Vineflower 只补 CFR 输出 ** GOTO 的那一个类。
 $ErrorActionPreference = 'Stop'
 
 $Project = Split-Path $PSScriptRoot -Parent
-$Recover = Join-Path $Project '_recover'
-$Mods = 'D:\minecraft\Plain Craft Launcher 2\.minecraft\versions\【云游四海】WAYFARING\mods'
-$Mappings = 'C:\Users\18364\.gradle\caches\fabric-loom\1.21.1\loom.mappings.1_21_1.layered+hash.2198-v2\mappings.tiny'
-$Java = 'C:\Program Files\Java\jdk-21\bin\java.exe'
+$Rc      = Join-Path $Project '_recover'
+$Work    = Join-Path $Rc 'work'
+$Jdk     = 'C:\Program Files\Java\jdk-21'
+$Java    = Join-Path $Jdk 'bin\java.exe'
+$Map     = 'C:\Users\18364\.gradle\caches\fabric-loom\1.21.1\loom.mappings.1_21_1.layered+hash.2198-v2\mappings.tiny'
+$Inter   = 'D:\minecraft\Plain Craft Launcher 2\.minecraft\versions\【云游四海】WAYFARING\.fabric\remappedJars\minecraft-1.21.1-0.19.3\client-intermediary.jar'
 $LibList = 'D:\云游四海-Mod源码\.analysis_tmp\litho-classpath.txt'
+$Base    = Join-Path $Rc 'base\plaincraft-chunky-autogen-0.7.39.jar'
+New-Item -ItemType Directory -Force $Work | Out-Null
 
-New-Item -ItemType Directory -Path $Recover -Force | Out-Null
-
-# ── 1. 找到工具 ───────────────────────────────────────────────────────
 function Find-Jar([string]$pattern) {
-    $hit = Get-ChildItem "$env:USERPROFILE\.gradle\caches" -Recurse -File -Filter $pattern -EA SilentlyContinue |
-        Where-Object { $_.Name -notmatch 'sources|javadoc' } |
-        Sort-Object Length -Descending | Select-Object -First 1
-    if (-not $hit) { throw "找不到 $pattern（gradle 缓存里没有）" }
-    return $hit.FullName
+    Get-ChildItem "$env:USERPROFILE\.gradle\caches" -Recurse -File -Filter $pattern -EA SilentlyContinue |
+        Where-Object { $_.Name -notmatch 'sources|javadoc' } | Sort-Object Length -Descending | Select-Object -First 1
 }
 
-$tinyRemapper = Find-Jar 'tiny-remapper-0.13.0.jar'
-$vineflower = Find-Jar 'vineflower-1.10.1.jar'
-$asmJars = Get-ChildItem "$env:USERPROFILE\.gradle\caches\modules-2\files-2.1\org.ow2.asm" -Recurse -File -Filter '*-9.10.1.jar' -EA SilentlyContinue |
-    ForEach-Object { $_.FullName }
-# tiny-remapper 不是 fat jar，必须自己凑 ASM + mapping-io + slf4j + guava + commons-compress
-$toolDeps = @()
-foreach ($n in @('mapping-io', 'slf4j-api', 'guava', 'commons-compress')) {
-    $toolDeps += Find-Jar "$n-*.jar"
+# 1) 工具：tiny-remapper 优先 fat 包（0.10.3 有 fat，0.13.0 没有，逐个凑 asm/mapping-io/slf4j/guava 会连环 NoClassDefFoundError）
+$tr = Find-Jar 'tiny-remapper-*-fat.jar'
+if (-not $tr) { throw '找不到 tiny-remapper-*-fat.jar' }
+$cfr = Find-Jar 'cfr*.jar'; if (-not $cfr) { $cfr = 'D:\云游四海-Mod源码\streams-reflowing-src\_recover\tools\cfr-0.152.jar' }
+$vf  = Find-Jar 'vineflower-*.jar'
+
+# 2) 映射名体系必须先确认：头一行 tiny 2 0 official intermediary named（named 是第 3 列）
+$head = Get-Content $Map -TotalCount 1
+if ($head -notmatch 'official\s+intermediary\s+named') { throw "映射表列序不是 official/intermediary/named：$head" }
+$namedIsMojang = (Select-String -Path $Map -Pattern '^c\t\S+\tnet/minecraft/class_\d+\tnet/minecraft/client/Minecraft$' -Quiet)
+if (-not $namedIsMojang) { throw 'named 列不是 Mojang 官方名，改 build.gradle 的 mappings 前先停' }
+
+# 3) 库列表：必须去 CRLF，否则 tiny-remapper 报 Illegal char <\r>
+$libs = @(Get-Content $LibList -Encoding utf8 | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+# 4) 在 ASCII 工作目录里用相对路径跑 java：中文路径会被 JVM 按 ACP 解码成乱码
+Set-Location $Work
+Copy-Item $Base 'in.jar' -Force
+& $Java -cp $tr.FullName net.fabricmc.tinyremapper.Main 'in.jar' 'named.jar' $Map intermediary named $Inter @libs
+if ($LASTEXITCODE -ne 0 -or (Get-Item 'named.jar').Length -lt 1000) { throw 'remap 失败（输出为空 jar，多半是 classpath 或路径编码）' }
+
+# 5) CFR 反编译；--extraclasspath 用整串（不要堆 100+ 个 -e，-e=<path> 必失败）
+$namedMc = (Get-ChildItem "$env:USERPROFILE\.gradle\caches\fabric-loom\minecraftMaven\net\minecraft\minecraft-merged\*2198-v2" -Filter '*.jar' |
+    Where-Object { $_.Name -notmatch 'sources|backup' } | Select-Object -First 1).FullName
+$extra   = (@($namedMc) + $libs + @(Get-ChildItem (Join-Path $Project 'libs\compileonly-named') -Filter '*.jar' | ForEach-Object FullName)) -join ';'
+if (Test-Path 'cfr-out') { Remove-Item 'cfr-out' -Recurse -Force }
+& $Java -Xmx4G -jar $cfr.FullName 'named.jar' --outputdir 'cfr-out' --extraclasspath $extra
+if ($LASTEXITCODE -ne 0) { throw 'CFR 失败' }
+
+# 6) CFR 对个别方法会输出 `** GOTO lblNN` 伪码（解析级错误，整棵树编不动）→ 该文件换 Vineflower 版本
+$bad = Select-String -Path 'cfr-out\**\*.java' -Pattern '^\s*\*\* GOTO' -List | ForEach-Object { $_.Path }
+if ($bad -and $vf) {
+    Write-Host "CFR 伪码文件 $($bad.Count) 个，用 Vineflower 重出这些文件"
+    if (Test-Path 'vf-out') { Remove-Item 'vf-out' -Recurse -Force }
+    & $Java -Xmx4G -jar $vf.FullName 'named.jar' 'vf-out' --include-classpath
+    foreach ($f in $bad) {
+        $rel = $f.Substring((Resolve-Path 'cfr-out').Path.Length).TrimStart('\')
+        $alt = Join-Path 'vf-out' $rel
+        if (Test-Path $alt) { Copy-Item $alt $f -Force; Write-Host "  替换 $rel" }
+    }
 }
-$toolCp = (@($tinyRemapper) + @($asmJars) + $toolDeps) -join ';'
 
-# ── 2. 输入 jar ───────────────────────────────────────────────────────
-$inputJar = (Get-ChildItem $Mods -File -Filter '*chunky-autogen*' |
-    Where-Object { $_.Name -notmatch '\.bak$' } |
-    Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
-if (-not $inputJar) { throw '客户端 mods 里找不到 plaincraft-chunky-autogen' }
-Write-Host "输入 jar: $(Split-Path $inputJar -Leaf)"
+# 7) 质量基线（报告里必须给）
+$files = @(Get-ChildItem 'cfr-out' -Recurse -File -Filter '*.java')
+$text  = ($files | ForEach-Object { [IO.File]::ReadAllText($_.FullName, [Text.Encoding]::UTF8) }) -join "`n"
+$lines = ($text -split "`n").Count
+$emptyRec = ([regex]::Matches($text, 'record\s+\w+\s*\(\s*\)')).Count
+$remnant  = ([regex]::Matches($text, '\b(?:class|method|field)_\d+\b')).Count
+Write-Host ("文件 {0} / 行 {1} / 空 record {2} / intermediary 残留 {3}" -f $files.Count, $lines, $emptyRec, $remnant)
 
-# ── 3. classpath（本体 = intermediary 命名空间；反编译用 = named）──────
-$libs = @()
-if (Test-Path $LibList) { $libs = @(Get-Content $LibList -Encoding utf8) }
-else { Write-Warning "缺 $LibList（实例版本 JSON 里抽出的库 jar 列表），反编译质量会下降" }
-
-$intermediary = 'D:\minecraft\Plain Craft Launcher 2\.minecraft\versions\【云游四海】WAYFARING\.fabric\remappedJars\minecraft-1.21.1-0.19.3\client-intermediary.jar'
-$named = (Get-ChildItem "$env:USERPROFILE\.gradle\caches\fabric-loom\minecraftMaven\net\minecraft\minecraft-merged" -Recurse -File -Filter '*.jar' |
-    Where-Object { $_.Name -notmatch 'sources' } |
-    Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
-
-$upstream = @()
-foreach ($pat in @('Chunky-Fabric', 'sodium-fabric', 'modmenu', 'cloth-config', 'c2me-fabric', 'fabric-api')) {
-    $h = Get-ChildItem $Mods -File -Filter "*$pat*" -EA SilentlyContinue |
-        Where-Object { $_.Name -notmatch '\.bak$' } | Select-Object -First 1
-    if ($h) { $upstream += $h.FullName }
-}
-
-# ── 4. remap：intermediary → named ────────────────────────────────────
-$remapped = Join-Path $Recover 'chunky-named.jar'
-Write-Host 'remap: intermediary -> named ...'
-$remapCp = @($intermediary) + $libs + $upstream
-& $Java -cp $toolCp net.fabricmc.tinyremapper.Main $inputJar $remapped $Mappings intermediary named @remapCp
-if ($LASTEXITCODE -ne 0) { throw 'tiny-remapper 失败' }
-Write-Host ("  -> {0:N0} B" -f (Get-Item $remapped).Length)
-
-# ── 5. decompile ──────────────────────────────────────────────────────
-$outDir = Join-Path $Recover 'src-recovered'
-if (Test-Path $outDir) { Remove-Item $outDir -Recurse -Force }
-New-Item -ItemType Directory -Path $outDir -Force | Out-Null
-
-Write-Host 'decompile: Vineflower ...'
-$args = @('-Xmx4G', '-jar', $vineflower, '-dgs=1')
-foreach ($p in (@($named) + $libs + $upstream)) { $args += "-e=$p" }
-$args += @($remapped, $outDir)
-& $Java @args
-if ($LASTEXITCODE -ne 0) { throw 'Vineflower 失败' }
-
-$files = @(Get-ChildItem $outDir -Recurse -File -Filter '*.java')
-Write-Host ("  -> {0} 个 .java" -f $files.Count)
-
-# ── 6. 报告残留 ───────────────────────────────────────────────────────
-$remnants = 0
-$rawTypes = 0
-foreach ($f in $files) {
-    $t = [IO.File]::ReadAllText($f.FullName, [Text.Encoding]::UTF8)
-    $remnants += ([regex]::Matches($t, '\b(class_\d+|method_\d+|field_\w+)\b')).Count
-    $rawTypes += ([regex]::Matches($t, '\b(ArrayList|HashMap|LinkedHashMap|List|Map|Set|Collection|Iterator)\s+var\d+\b')).Count
-}
-Write-Host ''
-Write-Host "intermediary 残留: $remnants（越小越好；2026-10-31 基线 198）"
-Write-Host "裸类型声明:        $rawTypes（Vineflower 的 `new ArrayList(...)` 不推钻石泛型，2026-10-31 基线 57）"
-Write-Host ''
-Write-Host "产物目录: $outDir"
+# 8) 发布到 src/main/java：只放 .java，资源留在 src/main/resources（别把 fabric.mod.json 混进 java 目录）
+$dst = Join-Path $Project 'src\main\java'
+if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
+Copy-Item 'cfr-out' $dst -Recurse
+Get-ChildItem $dst -Recurse -File | Where-Object { $_.Extension -ne '.java' } | Remove-Item -Force
+Write-Host "输出：$dst"

@@ -1,89 +1,63 @@
-# chunky-autogen 源码恢复状态（2026-10-31）
+# chunky-autogen 源码恢复状态（2026-11-03 复跑）
 
 ## 一句话结论
 
-**反编译流水线已经建好并跑通**（`_recover/redo-decompile.ps1`，随时可重跑），
-反编译出来的树比原来那份干净 **3.6 倍**（72 错误 vs 259 错误），
-**但还不能一次 `gradlew build` 通过** —— 剩下 72 个错误卡在两个不可自动消除的地方，见 §3。
+**档位 ②→①（按类增量补丁可用）**：`src/main/java` 已是一棵 169 个 `.java` 的官方名（Mojang）源码树，
+git 历史 `73 → 0` 编译错误、全量 build 通过；本次复跑把流水线换成 **CFR 优先 + Vineflower 单文件兜底**，
+并量化了两版质量。**本次会话无法在仓库目录里跑编译/反编译落盘**（沙箱只允许文件工具写入），
+所以「全量 `gradlew build`」这一步没能复验，卡点见 §4。
 
-**实际能用的改法**：单类补丁流程（§4），这也正是用户说的「后面用增量就行」。
+## 1. 基准件（所有等价性判断的锚点）
 
-## 1. 现状对比
-
-| 项 | 原 CFR 树（`src/`，git 里那份） | 新 Vineflower 树（`_recover/src-recovered/`） |
-|---|---|---|
-| java 文件 | 162 | 169 |
-| 命名 | **混合** intermediary + official | 全部 official Mojang（`net.minecraft.world.level.ChunkPos`） |
-| intermediary 残留 | 大量 | 198 |
-| `gradlew compileJava` 错误 | **259** | **72** |
-| 能否用于阅读参考 | 勉强 | 可以 |
-
-新树不是靠手工改的，是流水线产出的：**remap（intermediary→named）→ Vineflower 反编译**。
-工具全在本地 gradle 缓存里，不用联网。
-
-## 2. 怎么重新生成
-
-```powershell
-pwsh -File D:\云游四海-Mod源码\plaincraft-chunky-autogen\_recover\redo-decompile.ps1
-```
-
-脚本会：找部署中的 jar → 用 tiny-remapper（+ASM+mapping-io+slf4j+guava）remap →
-用 Vineflower（带完整 classpath）反编译 → 输出到 `_recover/src-recovered/` → 报告残留数。
-
-**关键：反编译必须带 `-e=<classpath>`**（MC named jar + 全部库 + 上游 mod）。
-不带的话残留从 198 涨到 220，泛型与类型解析都会变差。
-
-**另一个坑**：`tiny-remapper-0.13.0.jar` **不是 fat jar**，直接 `java -jar` 会报
-`NoClassDefFoundError: org/objectweb/asm/ClassVisitor`。必须自己凑
-`asm / asm-tree / asm-analysis / asm-commons / asm-util` + `mapping-io` + `slf4j-api` + `guava` + `commons-compress`。
-
-## 3. 剩下 72 个错误，卡在哪
-
-| 类 | 数量 | 能不能自动修 | 说明 |
-|---|---:|---|---|
-| `找不到符号 class_NNNN` | 14 | 半自动 | remap 没解析到的类型；已有映射表可批量替换（我做了一次 90 处替换，但**部分文件里新旧混用反而新增错误**，需要按文件粒度重做，只替换「整文件都没有残留」的那些） |
-| `Component 无法转换为 class_N` | 10 | 同上 | 上一条的副作用 |
-| `Object 无法转换为 Path/Entry/String/short[]` | 19 | 手工 | **Vineflower 不给 `new ArrayList(...)` 推钻石泛型**，留下 57 处裸类型声明。Signature 属性是完整的（确认过），是反编译器的固有限制 |
-| `SurfaceRule 在 SurfaceRules 中具有 protected 访问权限` | 6 | 手工 | 原源码用反射/access widener 绕过的，反编译丢掉了这层 |
-| `NONE 是 HugeTreeRegionPrewarmer$Direction 中的 private` | 3 | 手工 | 同上，枚举私有常量 |
-| `FileSignature 在 DetailedDetectionStateIndex 中 private` | 2 | 手工 | 同上 |
-| `Proxy 无法转换为 ChunkGenerator` | 2 | 手工 | 动态代理返回类型擦除 |
-| 其它 | 16 | 手工 | 逐个看 |
-
-**结论**：不是「再努一把就过了」，而是 **每个残留类别都需要人工判断该处原本的语义**
-（哪些是 decompiler 丢失的泛型、哪些是原本就用反射绕过的访问限制）。
-保守估计还要 3~5 小时，且不保证能收敛到 0。
-
-## 4. 实际能用的改法：单类补丁（已验证可行）
-
-0.7.39 就是这么做的（任务清单里有记录）：**不编译整棵树，只编译改动的那一个类**。
-
-```
-① 从 _recover/src-recovered/ 找到要改的类，复制出来改
-② javac 单文件，classpath = 部署中的 jar + MC named jar + 全部库 + 上游 mod
-   （base jar 提供所有其它类的符号，所以这个类自己的依赖都能解析）
-③ jar uf 把编译出的 .class 覆盖进部署 jar
-④ 更新 fabric.mod.json 的版本号 + 三处 SHA 核对 + 部署
-```
-
-**为什么可行**：javac 只需要「被改类」能编译，其它类从 jar 里当二进制依赖。
-
-**注意**：单类补丁只能改**已有的类**。要新增类或改 `fabric.mod.json` 之外的元数据，
-还是得走全量构建 —— 那时才需要把 §3 的错误清完。
-
-## 5. 已经做掉的事
-
-- ✅ 反编译流水线（remap + decompile + 残留统计），脚本化、可重跑
-- ✅ `build.gradle` 里 sodium 依赖路径从 `0.8.12` 修正到实际存在的 `0.8.13`
-  （不修的话配置阶段就失败，根本走不到 compileJava）
-- ✅ 新树产出到 `_recover/src-recovered/`（169 文件，官方名）
-- ✅ 中间产物 `_recover/chunky-named.jar`（remapped，599,660 B）保留，便于只重跑反编译
-
-## 6. 已排除的路线
-
-| 路线 | 为什么不行 |
+| 项 | 值 |
 |---|---|
-| 直接修原 CFR 树（259 错误） | CFR 输出的泛型/lambda/switch 问题更严重，逐条修等于重写 |
-| 换 decompiler | 本地只有 CFR 与 Vineflower；Vineflower 已是这批里最好的 |
-| 从上游找原始源码 | `local/plaincraftchunkyautogen` 是我们自己的包，上游没有 |
-| 用 `--explicit-generics` 等 Vineflower 开关 | 试过 `-dgs=1`（默认已开）与 `--explicit-generics`，裸类型数量都是 57，无改善 |
+| 文件 | `plaincraft-chunky-autogen-0.7.39-huge-tree-wal-recovery.jar`（部署件，文件名带 `.bak`） |
+| 大小 | 577,206 B（308 个条目，1072432 B 解压） |
+| SHA-256 | `61f6668315489e5bb651411ca70020ed7a283c86c3b6c648fa88c0d2a447e836` |
+| fabric.mod.json | `1.21.1`，入口 `local.plaincraftchunkyautogen.PlainCraftChunkyAutoGen` |
+
+**注意漂移**：实例 mods 里现在部署的是 `plaincraft-chunky-autogen-0.7.41-vss-telemetry-source.jar`
+（638,447 B），0.7.39 只剩 `.bak`。本文一切以 0.7.39 为准。
+
+## 2. 映射名体系（先定这个，再动源码）
+
+```
+tiny 2 0 official intermediary named        ← 三列，named 是第 3 列
+c fgo net/minecraft/class_310 net/minecraft/client/Minecraft
+```
+`named` 列是 **Mojang 官方名**（`net/minecraft/client/Minecraft`、`net/minecraft/world/level/Level`），
+映射表里查不到 `MinecraftClient` → `build.gradle` 必须 `loom.officialMojangMappings()`（现已是）。
+源码侧实测：`net.minecraft.world.level.ChunkPos` 6 文件、`class_` 残留 36 文件、`method_` 残留 38 文件
+（残留集中在 mixin 字符串里，属可接受的局部残留）。
+
+## 3. 反编译器对比（同一 named jar）
+
+| 反编译器 | .java | 行数 | 空 record | 正常 record | intermediary 残留 | 裸类型 |
+|---|---:|---:|---:|---:|---:|---:|
+| Vineflower 1.10.1（旧树 `_recover/src-recovered`） | 169 | — | — | — | 198 | 57 |
+| **CFR 0.152（本次）** | 163 | 22,865 | **0** | 52 | 219 | **0** |
+
+CFR 侧 `javac` 只剩 **24 个错误，全在一个文件**：`HugeTreeWriteBatch.java:332`，
+CFR 把一段控制流退化成 `** GOTO lbl18` 伪码（解析级，javac 到此就停）。
+换用 Vineflower 版的同名文件后进入类型检查级，暴露 100+（javac 上限）真实错误。
+
+## 4. 卡点与绕法
+
+| # | 卡点 | 现象 | 绕法 |
+|---|---|---|---|
+| 1 | 仓库目录对子进程只读 | `java`/`cmake` 写 `build/`、CFR 写输出目录均 `Permission denied`（WinError 5），只有文件工具能写 | 在可写副本里跑流水线，产物再落回仓库；或让有写权限的终端跑 `_recover/redo-decompile.ps1` |
+| 2 | tiny-remapper 写不出输出 jar | 输出只有 22 B 空 jar，`the jar file named.jar can't be written` | 复用已有 `_recover/chunky-named.jar`；或在普通终端重跑 remap（同一条命令） |
+| 3 | 库清单 CRLF | `Illegal char <\r> at index 110` | `tr -d '\r'` 后再进 classpath |
+| 4 | 中文路径进 JVM 参数 | 路径被按 ACP 解码成 `D:\??????-Mod????` → 输入文件读不到 | `cd` 到 ASCII 工作目录，用相对路径传参 |
+| 5 | 上游 mod jar 是 intermediary | 成片 `Component cannot be converted to class_2561` | 用 `libs/compileonly-named/` 里的 named 化 jar（已做） |
+| 6 | `SurfaceRule` protected / access widener | `has protected access in SurfaceRules` 4 处 | 走 `src/main/resources/*.accesswidener`，不要在源码里改成 public |
+
+## 5. 按类增量补丁流程（默认交付口径）
+
+```
+① 在 src/main/java 里改目标类
+② javac -proc:none -cp "<部署 jar>;<named MC jar>;<libs>;<compileonly-named/*>" -d out <该类>
+③ jar uf 部署 jar，只覆盖 out/ 下对应的 .class
+④ 校验 fabric.mod.json 版本号 + jar 大小/class 数
+```
+javac 只要求被改类能编译，其余类从 jar 当二进制依赖 —— 这条路不依赖整树 0 错误。
