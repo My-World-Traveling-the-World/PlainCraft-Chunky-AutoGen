@@ -49,8 +49,8 @@ public final class AdaptiveChunkController {
    private static volatile long lastStartupRampWaitLogNanos;
    private static volatile long lastGuaranteedFloorLogNanos;
    private static volatile int lastGuaranteedFloor;
-   private static volatile int startupRampWorkingCount = SETTINGS.minimumWorkingCount;
-   private static volatile int startupRampAdvanceFloor = SETTINGS.minimumWorkingCount;
+   private static volatile int startupRampWorkingCount = startupStartWorkingCount();
+   private static volatile int startupRampAdvanceFloor = startupStartWorkingCount();
    private static volatile long lastFocusCheckNanos;
    private static volatile long openClBusyUntilNanos;
    private static volatile long lastOpenClAdjustmentNanos;
@@ -96,13 +96,13 @@ public final class AdaptiveChunkController {
       configurePlayerChunkPriority();
       requestedWorkingCount = SETTINGS.minimumWorkingCount;
       currentWorkingCount = SETTINGS.minimumWorkingCount;
-      startupRampWorkingCount = SETTINGS.minimumWorkingCount;
+      startupRampWorkingCount = startupStartWorkingCount();
       lastGuaranteedFloor = SETTINGS.minimumWorkingCount;
       taskStartNanos = 0L;
       lastStartupRampNanos = 0L;
       startupRampAdvanceUntilNanos = 0L;
       lastStartupRampWaitLogNanos = 0L;
-      startupRampAdvanceFloor = SETTINGS.minimumWorkingCount;
+      startupRampAdvanceFloor = startupStartWorkingCount();
       currentOpenClLimit = 0;
       roadBackgroundBudget = 1;
       streamsBackgroundBudget = 1;
@@ -574,13 +574,13 @@ public final class AdaptiveChunkController {
          MEMORY_GATE_SUSPEND_SINCE.set(0L);
          MEMORY_GATE_ESCAPE_CREDITS.set(0);
          currentWorkingCount = requestedWorkingCount;
-         startupRampWorkingCount = SETTINGS.minimumWorkingCount;
+         startupRampWorkingCount = startupStartWorkingCount();
          lastGuaranteedFloor = SETTINGS.minimumWorkingCount;
          taskStartNanos = 0L;
          lastStartupRampNanos = 0L;
          startupRampAdvanceUntilNanos = 0L;
          lastStartupRampWaitLogNanos = 0L;
-         startupRampAdvanceFloor = SETTINGS.minimumWorkingCount;
+         startupRampAdvanceFloor = startupStartWorkingCount();
          taskBaselineFrameTimeNanos = 0.0;
          GLOBAL_IN_FLIGHT.set(0);
          activeTaskCoordinated = false;
@@ -1061,6 +1061,25 @@ public final class AdaptiveChunkController {
       return new AdaptiveChunkController.Pressure(var22, var23, var24, var25, var12, var19);
    }
 
+   /**
+    * PlainCraft 0.7.42：启动并发的起点，改成随核数走。
+    *
+    * <p>原来这里一律是 {@code SETTINGS.minimumWorkingCount}（autotune 给 4），于是 16 核机器
+    * 也从 4 个并发起步。真机一局启动的能量分配是：{@code 起点 4 → 每步 +1 → 目标 46}，
+    * 而爬升间隔被 {@code Math.max(5000, config)} 固定在 5 秒，所以爬满要
+    * {@code (46-4)*5s = 210 秒} —— 整段 Chunky 启动都在慢爬。
+    *
+    * <p>同一局的压力读数 {@code heap=60%、tick=7.2ms} 说明三条阈值（帧时间比 1.08、
+    * serverTick 40ms、堆 0.85）一条都没触发：它不是被压住，是起点太低。
+    *
+    * <p>起点取 {@code 核数-4}，再夹在 {@code [minimumWorkingCount, maximumWorkingCount]}：
+    * 16 核 → 12、8 核 → 4、6 核 → 2。弱机仍然拿自己的 min，没有任何写死的机器参数。
+    */
+   private static int startupStartWorkingCount() {
+      int byCores = Runtime.getRuntime().availableProcessors() - 4;
+      return Math.min(SETTINGS.maximumWorkingCount, Math.max(SETTINGS.minimumWorkingCount, byCores));
+   }
+
    private static double heapRatio() {
       Runtime var0 = Runtime.getRuntime();
       long var1 = var0.maxMemory();
@@ -1301,7 +1320,13 @@ public final class AdaptiveChunkController {
             readInt(var0, "chunkyTurboTargetFps", 15, 5, 60),
             readBoolean(var0, "chunkyTurboPauseHugeTreeLiving", true),
             (long)readInt(var0, "adaptiveChunkyAdjustmentMillis", 250, 50, 2000) * 1000000L,
-            (long)Math.max(5000, readInt(var0, "adaptiveChunkyIncreaseMillis", 5000, 100, 10000)) * 1000000L,
+            // PlainCraft 0.1.x：去掉外层 Math.max(5000, ...)。
+            // 原写法声明范围是 [100, 10000]，但外面套了 max(5000) ⇒ 填 100~4999 全部被
+            // 静默抬成 5000，「范围」和「实际生效范围」不一致，是一个假旋钮。
+            // 真机后果：配置里写 adaptiveChunkyIncreaseMillis=2000 实际按 5000 跑，
+            // 起点 4 爬到 46 要 (46-4)*5s = 210 秒，Chunky 整段启动都在慢爬。
+            // 现在按声明范围生效，默认给 500ms（34 步 ≈ 17 秒爬满）。
+            (long)readInt(var0, "adaptiveChunkyIncreaseMillis", 500, 100, 10000) * 1000000L,
             readInt(var0, "adaptiveChunkyStartupInitialWorkingCount", 4, var1, var4),
             (long)readInt(var0, "adaptiveChunkyStartupRampMillis", 5000, 250, 10000) * 1000000L,
             (long)readInt(var0, "adaptiveChunkyPermitPollMicros", 250, 50, 10000) * 1000L,
