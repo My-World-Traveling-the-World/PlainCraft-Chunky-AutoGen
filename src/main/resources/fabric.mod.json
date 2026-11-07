@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "accessWidener": "plaincraftchunkyautogen.accesswidener",
   "id": "plaincraft-chunky-autogen",
-  "version": "0.7.41-vss-telemetry-source",
+  "version": "0.7.42-honor-increase-millis",
   "name": "PlainCraft Chunky AutoGen",
   "description": "PlainCraft production Chunky, C2ME, Voxy and Huge Trees streaming optimizer.",
   "authors": [
