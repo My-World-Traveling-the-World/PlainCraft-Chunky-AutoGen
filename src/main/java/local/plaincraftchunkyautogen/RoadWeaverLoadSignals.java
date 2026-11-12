@@ -79,6 +79,25 @@ public final class RoadWeaverLoadSignals implements RoadLoadSignals {
                 pendingRegions, readyAheadRegions, currentLanes);
     }
 
+    /**
+     * 按消费者分派推荐线程数。
+     *
+     * <p>本 mod 有<b>两个独立的自适应算法</b>：{@code recommendedRoadWorkerThreads(int)}
+     * 给道路，{@code recommendedStreamsWorkerThreads(int)} 给河流采样。
+     * 改造前它们分别被 RoadWeaver 与 Streams 用硬编码反射探测，
+     * 现在统一从这里按 {@code consumerId} 分派。</p>
+     */
+    @Override
+    public int recommendedThreadsFor(String consumerId, int currentThreads) {
+        if (CONSUMER_STREAMS.equals(consumerId)) {
+            return AdaptiveChunkController.recommendedStreamsWorkerThreads(currentThreads);
+        }
+        if (CONSUMER_ROAD.equals(consumerId)) {
+            return AdaptiveChunkController.recommendedRoadWorkerThreads(currentThreads);
+        }
+        return -1;
+    }
+
     @Override
     public boolean shouldPauseAuxiliaryWorldgen() {
         return AdaptiveChunkController.shouldPauseAuxiliaryWorldgen();

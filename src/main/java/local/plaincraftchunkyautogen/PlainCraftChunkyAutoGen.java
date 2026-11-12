@@ -55,6 +55,8 @@ public final class PlainCraftChunkyAutoGen implements ModInitializer {
       activeInstance = this;
       // 以 RoadWeaver 标准 API 暴露本 mod 的负载状态（替代双向硬编码反射）。
       RoadWeaverLoadSignals.register();
+      // 传送准入暂停是另一类语义（TELEPORT），单独注册一个 provider。
+      ChunkyTeleportLoadSignals.register();
       this.config = PlainCraftChunkyAutoGen.Config.load();
       this.nextRunTick = secondsToTicks((long)this.config.startupDelaySeconds);
       ServerLifecycleEvents.SERVER_STARTED.register((ServerStarted)var1 -> {
