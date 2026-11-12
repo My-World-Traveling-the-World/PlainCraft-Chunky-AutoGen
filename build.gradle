@@ -75,6 +75,14 @@ tasks.named('compileJava') {
 }
 
 // 2026-10-31：原来的 jar { from("src/main/resources") { include "fabric.mod.json" ... } }
+// fabric.mod.json 的 version 用 ${version} 占位，由下面这段替换。
+// **为什么必须有**：此前包内版本是硬编码的 0.7.42，只改 gradle.properties 只改文件名，
+// 结果真机日志里报的是旧版本号 —— 排查时完全分不清跑的是哪一版。
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('fabric.mod.json') { expand 'version': project.version }
+}
+
 // 已删除 —— processResources 本来就会把 src/main/resources 下的 fabric.mod.json /
 // *.mixins.json / *.accesswidener 打进产物，再手写一遍会撞
 // "Entry fabric.mod.json is a duplicate but no duplicate handling strategy has been set"。
