@@ -29,6 +29,9 @@ dependencies {
     mappings loom.officialMojangMappings()
     modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
     modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+    // RoadWeaver 对外契约（标准 API）。compileOnly：运行期由独立部署的
+    // roadweaver_api mod 提供，本工程不打包。
+    compileOnly files(rootProject.file("../roadweaver/api/build/contract/roadweaver-api-contract-named.jar"))
 
     // Compile only against the jars whose symbols this source tree actually
     // references (chunky, sodium, modmenu, cloth-config). Plain compileOnly

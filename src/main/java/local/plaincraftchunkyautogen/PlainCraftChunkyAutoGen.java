@@ -53,6 +53,8 @@ public final class PlainCraftChunkyAutoGen implements ModInitializer {
    @Override
    public void onInitialize() {
       activeInstance = this;
+      // 以 RoadWeaver 标准 API 暴露本 mod 的负载状态（替代双向硬编码反射）。
+      RoadWeaverLoadSignals.register();
       this.config = PlainCraftChunkyAutoGen.Config.load();
       this.nextRunTick = secondsToTicks((long)this.config.startupDelaySeconds);
       ServerLifecycleEvents.SERVER_STARTED.register((ServerStarted)var1 -> {

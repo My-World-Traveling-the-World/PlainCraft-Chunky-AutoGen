@@ -27,6 +27,7 @@
     "plaincraft-surface-optimizer.mixins.json"
   ],
   "depends": {
+		"roadweaver_api": ">=1",
     "fabricloader": ">=0.16.0",
     "fabric-lifecycle-events-v1": "*",
     "chunky": "*",
