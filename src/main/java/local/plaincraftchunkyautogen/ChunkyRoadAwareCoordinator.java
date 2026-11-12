@@ -20,9 +20,12 @@ import java.util.concurrent.atomic.AtomicReference;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ServerLevel;
+import net.shiroha233.roadweaver.api.RoadWeaverApi;
+import net.shiroha233.roadweaver.api.incoming.PlanningReadinessApi;
+import net.shiroha233.roadweaver.api.incoming.ReadinessState;
 
 public final class ChunkyRoadAwareCoordinator {
-   private static final String ROADWEAVER = "net.shiroha233.roadweaver.planning.RoadPlanningReadinessIndex";
    private static final int REGION_CHUNKS = 32;
    private static final long START_CONFIRM_GRACE_MILLIS = 2000L;
    private static final Object LOCK = new Object();
@@ -218,7 +221,7 @@ public final class ChunkyRoadAwareCoordinator {
                   String var7 = regionState(var1, var6.x, var6.z);
                   if (!"READY".equals(var7)) {
                      var4++;
-                     invokeRoadWeaver("requestRegion", var1, var6.x, var6.z);
+                     requestReadinessRegion(var1, var6.x, var6.z);
                   }
                }
 
@@ -268,57 +271,47 @@ public final class ChunkyRoadAwareCoordinator {
 
    private static void markAllRegionsDispatchedLocked(Object var0, ChunkyRoadAwareCoordinator.Plan var1) {
       for (ChunkyRoadAwareCoordinator.Region var3 : var1.regions) {
-         invokeRoadWeaver("markRegionDispatched", var0, var3.x, var3.z);
+         markReadinessRegionDispatched(var0, var3.x, var3.z);
       }
    }
 
    private static void requestRegions(Object var0, ChunkyRoadAwareCoordinator.Plan var1) {
       for (ChunkyRoadAwareCoordinator.Region var3 : var1.regions) {
-         invokeRoadWeaver("requestRegion", var0, var3.x, var3.z);
+         requestReadinessRegion(var0, var3.x, var3.z);
       }
    }
 
    private static String regionState(Object var0, int var1, int var2) {
-      Object var3 = invokeRoadWeaver("regionState", var0, var1, var2);
-      return var3 == null ? "UNSUPPORTED" : String.valueOf(var3);
+      if (!(var0 instanceof ServerLevel var3)) {
+         return "UNSUPPORTED";
+      }
+      ReadinessState var4 = PlanningReadinessApi.regionState(var3, var1, var2);
+      return var4 == null ? "UNSUPPORTED" : var4.name();
    }
 
-   private static Object invokeRoadWeaver(String var0, Object var1, int var2, int var3) {
-      try {
-         Method var4 = reflection().roadWeaverMethod(var0);
-         return var4.getParameterCount() == 1 ? var4.invoke(null, var1) : var4.invoke(null, var1, var2, var3);
-      } catch (Throwable var5) {
-         return null;
+   private static void requestReadinessRegion(Object var0, int var1, int var2) {
+      if (var0 instanceof ServerLevel var3) {
+         PlanningReadinessApi.requestRegion(var3, var1, var2);
+      }
+   }
+
+   private static void markReadinessRegionDispatched(Object var0, int var1, int var2) {
+      if (var0 instanceof ServerLevel var3) {
+         PlanningReadinessApi.markRegionDispatched(var3, var1, var2);
       }
    }
 
    private static void setRoadWeaverPreflight(boolean var0) {
       AdaptiveChunkController.setRoadReadinessPreflightActive(var0);
-
-      try {
-         reflection().roadWeaverSetChunkyPreflightActive.invoke(null, var0);
-      } catch (Throwable var2) {
-         log("Could not set RoadWeaver Chunky preflight mode=" + var0 + ": " + var2);
-      }
+      PlanningReadinessApi.setChunkyPreflightActive(var0);
    }
 
    private static void setRoadWeaverExclusive(boolean var0) {
-      try {
-         Method var1 = reflection().roadWeaverSetChunkyExclusiveActive;
-         if (var1 != null) {
-            var1.invoke(null, var0);
-         }
-      } catch (Throwable var2) {
-         log("Could not set RoadWeaver Chunky exclusive mode=" + var0 + ": " + var2);
-      }
+      PlanningReadinessApi.setChunkyExclusiveActive(var0);
    }
 
    private static boolean roadWeaverAvailable(Object var0) {
-      try {
-         return invokeRoadWeaver("regionState", var0, 0, 0) != null;
-      } catch (Throwable var2) {
-         return false;
-      }
+      return var0 instanceof ServerLevel && RoadWeaverApi.isAvailable();
    }
 
    private static void execute(Object var0, Object var1, String var2) {
@@ -381,7 +374,7 @@ public final class ChunkyRoadAwareCoordinator {
       long var1 = System.currentTimeMillis();
       if (var1 - lastProgressLogMillis >= 10000L) {
          lastProgressLogMillis = var1;
-         Object var3 = invokeRoadWeaver("progressSummary", var0, 0, 0);
+         String var3 = var0 instanceof ServerLevel var4 ? PlanningReadinessApi.progressSummary(var4) : null;
          if (var3 != null && plan != null) {
             log(
                "RoadWeaver readiness progress: "
@@ -703,12 +696,6 @@ public final class ChunkyRoadAwareCoordinator {
    private static final class Reflection {
       private final Method execute;
       private final Field taskStopped;
-      private final Method roadWeaverRegionState;
-      private final Method roadWeaverRequestRegion;
-      private final Method roadWeaverMarkRegionDispatched;
-      private final Method roadWeaverProgressSummary;
-      private final Method roadWeaverSetChunkyPreflightActive;
-      private final Method roadWeaverSetChunkyExclusiveActive;
       private final Method serverOverworld;
       private final Method chunkyProviderGet;
       private final Method generationTasks;
@@ -720,13 +707,6 @@ public final class ChunkyRoadAwareCoordinator {
          Class var2 = Class.forName("org.popcraft.chunky.GenerationTask");
          this.taskStopped = var2.getDeclaredField("stopped");
          this.taskStopped.setAccessible(true);
-         Class var3 = Class.forName("net.shiroha233.roadweaver.planning.RoadPlanningReadinessIndex");
-         this.roadWeaverRegionState = var3.getMethod("regionState", Object.class, int.class, int.class);
-         this.roadWeaverRequestRegion = var3.getMethod("requestRegion", Object.class, int.class, int.class);
-         this.roadWeaverMarkRegionDispatched = var3.getMethod("markRegionDispatched", Object.class, int.class, int.class);
-         this.roadWeaverProgressSummary = var3.getMethod("progressSummary", Object.class);
-         this.roadWeaverSetChunkyPreflightActive = var3.getMethod("setChunkyPreflightActive", boolean.class);
-         this.roadWeaverSetChunkyExclusiveActive = optionalMethod(var3, "setChunkyExclusiveActive", boolean.class);
          Class var4 = Class.forName("net.minecraft.server.MinecraftServer");
          this.serverOverworld = firstMethod(var4, new String[]{"overworld", "getOverworld", "method_30002"}, 0);
          Class var5 = Class.forName("org.popcraft.chunky.ChunkyProvider");
@@ -734,16 +714,6 @@ public final class ChunkyRoadAwareCoordinator {
          Class var6 = Class.forName("org.popcraft.chunky.Chunky");
          this.generationTasks = method(var6, "getGenerationTasks", 0);
          this.startupStatePath = method(var1, "startupStatePath", 1);
-      }
-
-      private Method roadWeaverMethod(String var1) {
-         if ("requestRegion".equals(var1)) {
-            return this.roadWeaverRequestRegion;
-         } else if ("markRegionDispatched".equals(var1)) {
-            return this.roadWeaverMarkRegionDispatched;
-         } else {
-            return "progressSummary".equals(var1) ? this.roadWeaverProgressSummary : this.roadWeaverRegionState;
-         }
       }
 
       private Path startupStatePath(Object var1) {
