@@ -57,6 +57,9 @@ public final class PlainCraftChunkyAutoGen implements ModInitializer {
       RoadWeaverLoadSignals.register();
       // 传送准入暂停是另一类语义（TELEPORT），单独注册一个 provider。
       ChunkyTeleportLoadSignals.register();
+      // 入向：让 autotune（改完配置立刻生效）和 chunky-time-freeze（预生成期间冻结时间）
+      // 通过标准契约查询，不再 Class.forName 反射进本 mod。
+      ChunkyRuntimeProvider.register();
       this.config = PlainCraftChunkyAutoGen.Config.load();
       this.nextRunTick = secondsToTicks((long)this.config.startupDelaySeconds);
       ServerLifecycleEvents.SERVER_STARTED.register((ServerStarted)var1 -> {
