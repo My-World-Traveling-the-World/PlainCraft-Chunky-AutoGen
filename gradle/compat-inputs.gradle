@@ -1,0 +1,47 @@
+// 转换原版发行包的签名供编译使用，绕过高版本 Loom 写入的模组元数据。
+def compiler = configurations.create('compatRemapper')
+dependencies.add(compiler.name, 'net.fabricmc:tiny-remapper:0.13.0')
+dependencies.add(compiler.name, 'net.fabricmc:mapping-io:0.8.0')
+dependencies.add(compiler.name, 'org.ow2.asm:asm-util:9.9')
+def sourceDir = providers.gradleProperty('instanceModsDir').map { file(it) }
+    .orElse(layout.projectDirectory.dir('libs/upstream').asFile)
+def patterns = ['*Chunky-Fabric-1.4.23.jar', '*sodium-fabric-0.8.13+mc1.21.1.jar',
+                '*modmenu-11.0.4.jar', 'cloth-config-15.0.140-fabric.jar']
+def upstream = sourceDir.map { dir ->
+    patterns.collect { pattern ->
+        def matches = fileTree(dir) { include pattern }.files
+        if (matches.size() != 1) throw new GradleException("需要唯一匹配 ${pattern} 的发行件，当前目录 ${dir}，可用 -PinstanceModsDir 指定")
+        matches.first()
+    }
+}
+def outputDirectory = layout.buildDirectory.dir('compat-inputs')
+ext.compatCompilerInputs = upstream.flatMap { sources -> outputDirectory.map { dir -> sources.collect { dir.file(it.name) } } }
+def mappings = project.ext.compatMappings
+def game = project.ext.compatGameJars
+def execOperations = services.get(org.gradle.process.ExecOperations)
+
+tasks.register('prepareCompatInputs') {
+    inputs.files(upstream, compiler, mappings, game)
+    outputs.dir(outputDirectory)
+    doLast {
+        def sources = upstream.get()
+        def missing = sources.findAll { !it.isFile() }
+        if (missing) throw new GradleException("缺 Chunky 兼容依赖：${missing}，请通过 -PinstanceModsDir 指定发行件目录")
+        File output = outputDirectory.get().asFile
+        output.mkdirs()
+        def allSources = sources
+        allSources.each { source ->
+            File result = new File(output, source.name)
+            File temporary = new File(temporaryDir, source.name + '.named.jar')
+            java.nio.file.Files.deleteIfExists(temporary.toPath())
+            execOperations.javaexec {
+                classpath = compiler
+                mainClass = 'net.fabricmc.tinyremapper.Main'
+                args source.absolutePath, temporary.absolutePath, mappings.get().absolutePath, 'intermediary', 'named'
+                args game.get().collect { it.toString() }
+                args allSources.findAll { it != source }.collect { it.absolutePath }
+            }
+            java.nio.file.Files.move(temporary.toPath(), result.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+}

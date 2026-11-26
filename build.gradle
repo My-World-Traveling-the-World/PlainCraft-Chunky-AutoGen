@@ -20,6 +20,15 @@ loom {
     accessWidenerPath = file("src/main/resources/plaincraftchunkyautogen.accesswidener")
 }
 
+def loomExt = net.fabricmc.loom.LoomGradleExtension.get(project)
+ext.compatMappings = providers.provider { loomExt.mappingConfiguration.tinyMappings.toFile() }
+ext.compatGameJars = providers.provider {
+    loomExt.getMinecraftJars(net.fabricmc.loom.api.mappings.layered.MappingsNamespace.INTERMEDIARY)
+        .collect { it.toFile() }
+}
+apply from: 'gradle/compat-inputs.gradle'
+def prepareCompat = tasks.named('prepareCompatInputs')
+
 dependencies {
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
     // The recovered sources import Mojang official names
@@ -33,26 +42,8 @@ dependencies {
     // roadweaver_api mod 提供，本工程不打包。
     compileOnly files(rootProject.file("../plaincraft-worldgen-api/api/build/contract/roadweaver-api-contract-named.jar"))
 
-    // Compile only against the jars whose symbols this source tree actually
-    // references (chunky, sodium, modmenu, cloth-config). Plain compileOnly
-    // files bypass loom's mod metadata parsing: several installed jars declare
-    // an accessWidener that is really a classTweaker file, and others advertise
-    // Fabric-Loom-Version 1.16+/1.17 in their manifest, both of which abort
-    // fabric-loom 1.7 setup.
-    //
-    // 2026-10-31 修正：这四个 jar 是【模组发布件 = intermediary 映射】，它们 API
-    // 签名里的 MC 类型写成 class_437 / class_2561，而本工程源码用的是官方名
-    // （Screen / Component），两者被 javac 当成不同类型 —— 曾一次性造成 16 个
-    // "incompatible types: Component cannot be converted to class_2561"。
-    // 已用 tiny-remapper 0.13.0 离线转成官方名（intermediary → named，
-    // mappings 用 loom.mappings.1_21_1.layered+hash.2198-v2/mappings.tiny），
-    // 产物放在 libs/compileonly-named/ 下。重新生成见 RECOVERY.md。
-    compileOnly files(
-            "libs/compileonly-named/Chunky-Fabric-1.4.23-named.jar",
-            "libs/compileonly-named/sodium-fabric-0.8.13+mc1.21.1-named.jar",
-            "libs/compileonly-named/modmenu-11.0.4-named.jar",
-            "libs/compileonly-named/cloth-config-15.0.140-fabric-named.jar"
-    )
+    // 旧 Loom 不能直接读取部分上游发行件的元数据，编译时使用自动转换的签名。
+    compileOnly files(compatCompilerInputs).builtBy(prepareCompat)
 }
 
 java {
