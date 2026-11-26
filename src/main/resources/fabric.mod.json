@@ -13,7 +13,8 @@
   "entrypoints": {
     "main": [
       "local.plaincraftchunkyautogen.PlainCraftChunkyAutoGen",
-      "local.plaincraftchunkyautogen.ExplorationChunkTelemetry"
+      "local.plaincraftchunkyautogen.ExplorationChunkTelemetry",
+      "local.plaincraftchunkyautogen.ChunkyTimeFreeze"
     ],
     "client": [
       "local.plaincraftchunkyautogen.PlainCraftChunkyAutoGenClient"
@@ -34,6 +35,9 @@
     "minecraft": ">=1.21",
     "plaincraft-lithostitched-biome-optimizer": "*",
     "c2me-opts-accel-opencl": "*"
+  },
+  "breaks": {
+    "plaincraft_chunky_time_freeze": "*"
   },
   "suggests": {
     "modmenu": "*",
