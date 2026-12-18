@@ -6,4 +6,4 @@
 - 自动冻结默认开启。`/plaincraftchunktime auto off` 可在当前游戏会话关闭，`auto on` 恢复，`/plaincraftchunktime status` 查看状态。
 - JDK 21 与 Gradle 8.8 执行 `build --offline --daemon --console=plain --dependency-verification=off` 成功。编译契约来自独立的 `plaincraft-worldgen-api`。构建时用 `-PinstanceModsDir=<目录>` 指定原始 Chunky、Sodium、Mod Menu 与 Cloth Config 发行件。Gradle 自动生成 named 编译件。
 - 隔离服务端加载 Chunky、C2ME、OpenCL 和巨树 0.1.4。测试驱动任务状态，验证自动冻结和恢复、关闭自动模式立即恢复、手动关闭昼夜循环继续保留。另验旧独立时间冻结包与新版共装时被加载器拒绝。日志位于相邻巨树仓库 `build/region-smoke/fixed-id_pqg1a` 与 `both-y9ippaob`。完整整合包及真实长任务待验证。
-- 已部署 WAYFARING。回退时从 `.minecraft/backups/wayfaring-integrated-mods-20261126-214304` 恢复 AutoGen 0.7.46 和独立时间冻结 0.1.1，并移出 0.7.47。
+- 已部署至 `<minecraft-instance>`。回退时从 `<instance-backup>` 恢复 AutoGen 0.7.46 和独立时间冻结 0.1.1，并移出 0.7.47。

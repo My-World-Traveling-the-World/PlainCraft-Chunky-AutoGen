@@ -34,7 +34,7 @@ c fgo net/minecraft/class_310 net/minecraft/client/Minecraft
 
 | 反编译器 | .java | 行数 | 空 record | 正常 record | intermediary 残留 | 裸类型 |
 |---|---:|---:|---:|---:|---:|---:|
-| Vineflower 1.10.1（旧树 `_recover/src-recovered`） | 169 | — | — | — | 198 | 57 |
+| Vineflower 1.10.1（旧恢复目录 `<recovery-workdir>/src-recovered`） | 169 | — | — | — | 198 | 57 |
 | **CFR 0.152（本次）** | 163 | 22,865 | **0** | 52 | 219 | **0** |
 
 CFR 侧 `javac` 只剩 **24 个错误，全在一个文件**：`HugeTreeWriteBatch.java:332`，
@@ -45,10 +45,10 @@ CFR 把一段控制流退化成 `** GOTO lbl18` 伪码（解析级，javac 到�
 
 | # | 卡点 | 现象 | 绕法 |
 |---|---|---|---|
-| 1 | 仓库目录对子进程只读 | `java`/`cmake` 写 `build/`、CFR 写输出目录均 `Permission denied`（WinError 5），只有文件工具能写 | 在可写副本里跑流水线，产物再落回仓库；或让有写权限的终端跑 `_recover/redo-decompile.ps1` |
-| 2 | tiny-remapper 写不出输出 jar | 输出只有 22 B 空 jar，`the jar file named.jar can't be written` | 复用已有 `_recover/chunky-named.jar`；或在普通终端重跑 remap（同一条命令） |
+| 1 | 仓库目录对子进程只读 | `java`/`cmake` 写 `build/`、CFR 写输出目录均 `Permission denied`（WinError 5），只有文件工具能写 | 在可写副本里跑流水线，产物再落回仓库；或让有写权限的终端跑 `<recovery-workdir>/redo-decompile.ps1` |
+| 2 | tiny-remapper 写不出输出 jar | 输出只有 22 B 空 jar，`the jar file named.jar can't be written` | 复用已有 `<recovery-workdir>/chunky-named.jar`；或在普通终端重跑 remap（同一条命令） |
 | 3 | 库清单 CRLF | `Illegal char <\r> at index 110` | `tr -d '\r'` 后再进 classpath |
-| 4 | 中文路径进 JVM 参数 | 路径被按 ACP 解码成 `D:\??????-Mod????` → 输入文件读不到 | `cd` 到 ASCII 工作目录，用相对路径传参 |
+| 4 | 中文路径进 JVM 参数 | 路径被按 ACP 解码成 `<garbled-workspace-path>` → 输入文件读不到 | `cd` 到 ASCII 工作目录，用相对路径传参 |
 | 5 | 上游 mod jar 是 intermediary | 成片 `Component cannot be converted to class_2561` | 用 `libs/compileonly-named/` 里的 named 化 jar（已做） |
 | 6 | `SurfaceRule` protected / access widener | `has protected access in SurfaceRules` 4 处 | 走 `src/main/resources/*.accesswidener`，不要在源码里改成 public |
 

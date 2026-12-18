@@ -1,13 +1,21 @@
 .gradle/
 build/
 out/
+run/
 .idea/
+.vscode/
 *.iml
 bin/
 *.jar
+*.log
+*.tmp
+hs_err_pid*.log
+.DS_Store
+Thumbs.db
 !*.mixins.json
 !gradle/wrapper/gradle-wrapper.jar
 
 # 源码恢复流水线的中间产物（体积大，不入库；重建方法见 RECOVERY.md）
 _recover/*.jar
 _recover/src-recovered/
+
