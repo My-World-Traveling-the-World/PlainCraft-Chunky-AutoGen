@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
+import me.shedaniel.clothconfig2.api.AbstractConfigListEntry;
 import me.shedaniel.clothconfig2.api.ConfigBuilder;
 import me.shedaniel.clothconfig2.api.ConfigCategory;
 import me.shedaniel.clothconfig2.api.ConfigEntryBuilder;
@@ -37,7 +38,7 @@ public final class PlainCraftChunkyAutoGenModMenu implements ModMenuApi {
 
    public static Screen createConfigScreen(Screen var0) {
       PlainCraftChunkyAutoGenModMenu.Settings var1 = PlainCraftChunkyAutoGenModMenu.Settings.load();
-      boolean[] var2 = new boolean[]{var1.enabled()};
+      boolean[] enabled = new boolean[]{var1.enabled()};
       PlainCraftChunkyAutoGenModMenu.Preset[] var3 = new PlainCraftChunkyAutoGenModMenu.Preset[]{var1.preset()};
       int[] var4 = new int[]{var1.radiusChunks()};
       boolean[] var5 = new boolean[]{var1.startupAggressive()};
@@ -52,7 +53,7 @@ public final class PlainCraftChunkyAutoGenModMenu implements ModMenuApi {
       int[] var14 = new int[]{var1.teleportWorkingCount()};
       int[] var15 = new int[]{var1.teleportCooldownMinutes()};
       int[] var16 = new int[]{var1.teleportDistanceThresholdChunks()};
-      boolean[] var17 = new boolean[]{var1.forceLoadExistingChunks()};
+      boolean[] forceLoadExistingChunks = new boolean[]{var1.forceLoadExistingChunks()};
       PlainCraftChunkyAutoGenModMenu.BossBarMode[] var18 = new PlainCraftChunkyAutoGenModMenu.BossBarMode[]{var1.bossBarDisplayMode()};
       int[] var19 = new int[]{var1.escPausedFpsLimit()};
       int[] var20 = new int[]{var1.nbtCompressionLevel()};
@@ -62,7 +63,7 @@ public final class PlainCraftChunkyAutoGenModMenu implements ModMenuApi {
          .setSavingRunnable(
             () -> {
                PlainCraftChunkyAutoGenModMenu.Settings var19x = new PlainCraftChunkyAutoGenModMenu.Settings(
-                  var2[0],
+                  enabled[0],
                   var3[0],
                   clamp(var4[0], 1, 8192),
                   var5[0],
@@ -77,7 +78,7 @@ public final class PlainCraftChunkyAutoGenModMenu implements ModMenuApi {
                   clamp(var14[0], 0, 2048),
                   clamp(var15[0], 0, 1440),
                   clamp(var16[0], 1, 8192),
-                  var17[0],
+                  forceLoadExistingChunks[0],
                   var18[0],
                   clamp(var19[0], 0, 260),
                   clamp(var20[0], 0, 9)
@@ -90,13 +91,8 @@ public final class PlainCraftChunkyAutoGenModMenu implements ModMenuApi {
       ConfigEntryBuilder var22 = var21.entryBuilder();
       ConfigCategory var23 = var21.getOrCreateCategory(text("区块预生成"));
       var23.addEntry(var22.startTextDescription(text("这里只保存 Chunky 自动预生成的参数。AutoTune 如果存在，会同步这几项，防止下次启动被覆盖。")).build());
-      var23.addEntry(
-         var22.startBooleanToggle(text("启用自动 Chunky"), var2[0])
-            .setDefaultValue(true)
-            .setTooltip(new Component[]{text("关闭后不再根据玩家位置定时创建预生成任务。")})
-            .setSaveConsumer(var1x -> var2[0] = var1x)
-            .build()
-      );
+      var23.addEntry(toggle(var22, "启用自动 Chunky", enabled, true,
+         "关闭后不再根据玩家位置定时创建预生成任务。"));
       var23.addEntry(
          var22.startEnumSelector(text("生成模式"), PlainCraftChunkyAutoGenModMenu.Preset.class, var3[0])
             .setDefaultValue(PlainCraftChunkyAutoGenModMenu.Preset.PLAYABLE)
@@ -114,24 +110,19 @@ public final class PlainCraftChunkyAutoGenModMenu implements ModMenuApi {
             .setSaveConsumer(var1x -> var18[0] = var1x)
             .build()
       );
-      var23.addEntry(
-         var22.startBooleanToggle(text("补齐玩家视距与远景接缝"), var17[0])
-            .setDefaultValue(true)
-            .setTooltip(new Component[]{text("让 Chunky 也处理已生成区块，避免真实视距边缘和 Voxy 远景之间留空带。")})
-            .setSaveConsumer(var1x -> var2[0] = var1x)
-            .build()
-      );
+      var23.addEntry(toggle(var22, "补齐玩家视距与远景接缝", forceLoadExistingChunks, true,
+         "让 Chunky 也处理已生成区块，避免真实视距边缘和 Voxy 远景之间留空带。"));
       addInt(var23, var22, "ESC 暂停帧率上限", var19, 1, 0, 260, "仅 Chunky 运行且打开 ESC 菜单时生效；0 表示完全不限制，1 保持极速模式。");
       addInt(var23, var22, "区块压缩级别", var20, 1, 0, 9, "写盘时 zlib 压缩级别。1=速度优先（默认，比原版快约 3.8 倍），0=不压缩（最快，但存档体积约 3.75 倍），6=MC 原版默认。");
       SubCategoryBuilder var24 = var22.startSubCategory(text("开局任务")).setExpanded(false);
-      addBoolean(var24, var22, "每个世界首次启动任务", var5, true, "同一个存档只会跑一次。需要重跑时删除存档里的 plaincraft-chunky-autogen-startup.properties。");
+      var24.add(toggle(var22, "每个世界首次启动任务", var5, true, "同一个存档只会跑一次。需要重跑时删除存档里的 plaincraft-chunky-autogen-startup.properties。"));
       addInt(var24, var22, "开局半径（区块）", var6, 64, 1, 8192, "新世界首次进入时使用的半径。");
       addInt(var24, var22, "开局工作数", var7, var3[0].startupWorkingCount, 0, 2048, "0 表示使用 Chunky 默认并发。值越大越快，CPU 抢占也越明显。");
       addInt(var24, var22, "常规工作数", var8, var3[0].steadyWorkingCount, 0, 2048, "开局后续任务使用的工作数。");
       addInt(var24, var22, "开局延迟（秒）", var10, var3[0].startupDelaySeconds, 1, 3600, "进入存档后延迟多久开始首次预生成。");
       var23.addEntry(var24.build());
       SubCategoryBuilder var25 = var22.startSubCategory(text("传送和维度切换")).setExpanded(false);
-      addBoolean(var25, var22, "跨维度/远距离传送后自动预生成", var12, true, "适合 Immersive Gateways 这类跨地点传送。普通近距离移动不触发。");
+      var25.add(toggle(var22, "跨维度/远距离传送后自动预生成", var12, true, "适合 Immersive Gateways 这类跨地点传送。普通近距离移动不触发。"));
       addInt(var25, var22, "传送半径（区块）", var13, 64, 1, 8192, "传送或切维度后以玩家为中心预生成的半径。");
       addInt(var25, var22, "传送工作数", var14, 64, 0, 2048, "0 表示使用常规工作数。");
       addInt(var25, var22, "远距离判定（区块）", var16, 48, 1, 8192, "同一维度内单次位移超过这个距离时才当成远距离传送。");
@@ -140,14 +131,13 @@ public final class PlainCraftChunkyAutoGenModMenu implements ModMenuApi {
       return var21.build();
    }
 
-   private static void addBoolean(SubCategoryBuilder var0, ConfigEntryBuilder var1, String var2, boolean[] var3, boolean var4, String var5) {
-      var0.add(
-         var1.startBooleanToggle(text(var2), var3[0])
-            .setDefaultValue(var4)
-            .setTooltip(new Component[]{text(var5)})
-            .setSaveConsumer(var1x -> var3[0] = var1x)
-            .build()
-      );
+   private static AbstractConfigListEntry<Boolean> toggle(ConfigEntryBuilder builder, String label,
+                                                         boolean[] value, boolean defaultValue, String tooltip) {
+      return builder.startBooleanToggle(text(label), value[0])
+         .setDefaultValue(defaultValue)
+         .setTooltip(new Component[]{text(tooltip)})
+         .setSaveConsumer(selected -> value[0] = selected)
+         .build();
    }
 
    private static void addInt(ConfigCategory var0, ConfigEntryBuilder var1, String var2, int[] var3, int var4, int var5, int var6, String var7) {

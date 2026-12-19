@@ -42,7 +42,7 @@
 ### ⚠️ 已知限制
 
 - 依赖外部独立契约模组 `roadweaver_api`（`>=1`）、`chunky`、`plaincraft-lithostitched-biome-optimizer` 与 `c2me-opts-accel-opencl`；缺少上述依赖将无法通过 Fabric Loader 启动校验。
-- 本仓库构建时 `compileJava` 启用了 `-proc:none`（暂未生成 mixin refmap），且部分源码保留了反编译恢复后的 intermediary 残留；`src/main/java/` 中仍存有历史遗留资源文件，详见 [已知问题与维护](docs/maintenance/known-issues.md)。
+- 本仓库构建时 `compileJava` 启用了 `-proc:none`（暂未生成 mixin refmap），且部分源码保留了反编译恢复后的 intermediary 残留。资源统一存放在 `src/main/resources/`，详见 [已知问题与维护](docs/maintenance/known-issues.md)。
 
 ---
 
