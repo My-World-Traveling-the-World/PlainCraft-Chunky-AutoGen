@@ -17,6 +17,8 @@ public final class VoxyChunkyBackpressure {
    private static volatile VoxyChunkyBackpressure.Settings SETTINGS = VoxyChunkyBackpressure.Settings.load();
    private static Object ingestOwner;
    private static long suspendedSince;
+   private static long previousCompleted;
+   private static int consumedPerTick;
    private static volatile IntSupplier backlogSupplier;
    private static volatile int currentBacklog;
    private static volatile int previousBacklog;
@@ -29,11 +31,7 @@ public final class VoxyChunkyBackpressure {
 
    static synchronized void reloadSettings() {
       SETTINGS = VoxyChunkyBackpressure.Settings.load();
-      suspendedSince = 0L;
-      currentBacklog = 0;
-      previousBacklog = 0;
-      previousBacklogNanos = 0L;
-      backlogSlopePerSecond = 0.0;
+      resetSamples();
    }
 
    public static int clampWorkingCount(int var0) {
@@ -127,18 +125,21 @@ public final class VoxyChunkyBackpressure {
       if (ingestOwner == owner && backlogSupplier != null) return;
       ingestOwner = owner;
       backlogSupplier = jobs;
-      currentBacklog = 0;
-      previousBacklogNanos = 0L;
-      backlogSlopePerSecond = 0.0;
-      suspendedSince = 0L;
+      resetSamples();
    }
 
    public static synchronized void onIngestShutdown(Object owner) {
       if (ingestOwner != owner) return;
       ingestOwner = null;
       backlogSupplier = null;
+      resetSamples();
+   }
+
+   private static void resetSamples() {
       currentBacklog = 0;
+      previousBacklog = 0;
       previousBacklogNanos = 0L;
+      consumedPerTick = 0;
       backlogSlopePerSecond = 0.0;
       suspendedSince = 0L;
    }
@@ -147,12 +148,17 @@ public final class VoxyChunkyBackpressure {
    static synchronized boolean allowSubmission(int backlog, int inFlight, long now) {
       Settings settings = SETTINGS;
       if (!settings.enabled || backlogSupplier == null) return true;
-      int deliveries = Math.min(inFlight + 1, settings.ingestParallelism);
-      long required = (long) backlog + (long) deliveries * settings.estimatedSectionsPerChunk;
-      boolean full = backlog > 0 && (backlog >= settings.highWatermarkSections || required > settings.sectionCreditLimit);
+      int unit = settings.estimatedSectionsPerChunk;
+      long room = (long) settings.sectionCreditLimit - backlog;
+      boolean full = backlog > 0 && (backlog >= settings.highWatermarkSections || room < unit);
       if (!full && (suspendedSince == 0L || backlog <= settings.resumeWatermarkSections)) {
          suspendedSince = 0L;
-         return true;
+         // 计入全部在途区块。只有低水位且采样新鲜，才按最近一刻的实际消化量提前释放额度。
+         // 在途占满时等下一个区块归还即可，无需等队列降到恢复水位。
+         long age = now - previousBacklogNanos;
+         int drain = age >= 0L && age <= BACKLOG_TREND_MAX_AGE_NANOS ? consumedPerTick : 0;
+         return fitsWindow(backlog, inFlight, room, unit, settings.ingestParallelism,
+            settings.resumeWatermarkSections, drain);
       }
       if (suspendedSince == 0L) {
          suspendedSince = now;
@@ -165,6 +171,14 @@ public final class VoxyChunkyBackpressure {
          return true;
       }
       return false;
+   }
+
+   static boolean fitsWindow(int backlog, int inFlight, long room, int unit, int parallelism, int resume, int drain) {
+      if (inFlight == 0) return backlog == 0 || room >= unit;
+      long deliveries = (long) inFlight + 1L;
+      long reserved = Math.min(deliveries, parallelism) * unit;
+      long credit = backlog <= resume ? drain : 0L;
+      return room >= reserved && room + credit >= deliveries * unit;
    }
 
    public static void awaitFinalDrain() {
@@ -236,13 +250,20 @@ public final class VoxyChunkyBackpressure {
 
    private static synchronized int recordBacklog(IntSupplier jobs, int backlog) {
       if (backlogSupplier != jobs) return 0;
-      long var1 = System.nanoTime();
-      VoxyChunkyBackpressure.BacklogTrend var3 = updateBacklogTrendForTest(
-         previousBacklog, previousBacklogNanos, backlogSlopePerSecond, backlog, var1, SETTINGS.resumeWatermarkSections
+      long now = System.nanoTime();
+      BacklogTrend sample = updateBacklogTrendForTest(
+         previousBacklog, previousBacklogNanos, backlogSlopePerSecond, backlog, now, SETTINGS.resumeWatermarkSections
       );
-      previousBacklog = var3.backlog;
-      previousBacklogNanos = var3.sampleNanos;
-      backlogSlopePerSecond = var3.slopePerSecond;
+      if (sample.sampleNanos != previousBacklogNanos) {
+         long interval = now - previousBacklogNanos;
+         long completed = VoxyIngestBatchScheduler.completedWatermark();
+         consumedPerTick = previousBacklogNanos == 0L || interval > BACKLOG_TREND_MAX_AGE_NANOS ? 0
+            : (int) Math.min(SETTINGS.sectionCreditLimit, (completed - previousCompleted) * BACKLOG_SAMPLE_INTERVAL_NANOS / interval);
+         previousCompleted = completed;
+      }
+      previousBacklog = sample.backlog;
+      previousBacklogNanos = sample.sampleNanos;
+      backlogSlopePerSecond = sample.slopePerSecond;
       currentBacklog = backlog;
       return backlog;
    }

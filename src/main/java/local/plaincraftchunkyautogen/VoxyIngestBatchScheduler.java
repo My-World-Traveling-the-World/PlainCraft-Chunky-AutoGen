@@ -134,6 +134,10 @@ public final class VoxyIngestBatchScheduler {
       return SUBMITTED.get();
    }
 
+   static long completedWatermark() {
+      return COMPLETED.get();
+   }
+
    public static boolean completed(long var0) {
       return COMPLETED.get() >= var0;
    }
