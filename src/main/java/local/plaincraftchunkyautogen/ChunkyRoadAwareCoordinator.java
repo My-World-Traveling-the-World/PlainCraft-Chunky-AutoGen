@@ -58,7 +58,7 @@ public final class ChunkyRoadAwareCoordinator {
                log("Chunky selection queued behind RoadWeaver readiness: " + plan.regions.size() + " regions.");
             }
 
-            setRoadWeaverPreflight(true);
+            if (!activeChunkyTask) setRoadWeaverPreflight(true);
             startWholeSelectionWhenReadyLocked(var1, var2);
             return true;
          }
@@ -80,7 +80,7 @@ public final class ChunkyRoadAwareCoordinator {
                      plan.wholeTaskDispatched = false;
                   }
 
-                  requestRegions(var8, plan);
+                  if (!var4) requestRegions(var8, plan);
                   activeChunkyTask = var4;
                   awaitingTaskRegistration = false;
                   nextStartAttemptMillis = 0L;
@@ -99,12 +99,8 @@ public final class ChunkyRoadAwareCoordinator {
                return;
             }
 
+            if (!activeChunkyTask) startWholeSelectionWhenReadyLocked(var0, var9);
             logProgressIfDue(var9);
-            if (activeChunkyTask) {
-               return;
-            }
-
-            startWholeSelectionWhenReadyLocked(var0, var9);
          }
       } catch (Throwable var7) {
          long var2 = System.currentTimeMillis();
@@ -165,6 +161,8 @@ public final class ChunkyRoadAwareCoordinator {
             Path var1 = plan == null ? null : plan.statePath;
             plan = null;
             cancelRequested = false;
+            awaitingTaskRegistration = false;
+            nextStartAttemptMillis = 0L;
             setRoadWeaverPreflight(false);
             setRoadWeaverExclusive(false);
             deletePlan(var1);
@@ -198,6 +196,8 @@ public final class ChunkyRoadAwareCoordinator {
                awaitingTaskRegistration = false;
                nextStartAttemptMillis = 0L;
                activeChunkyTask = true;
+               setRoadWeaverPreflight(false);
+               setRoadWeaverExclusive(true);
                plan.wholeTaskDispatched = true;
                savePlan(plan);
                markAllRegionsDispatchedLocked(var1, plan);
@@ -215,19 +215,27 @@ public final class ChunkyRoadAwareCoordinator {
             }
 
             if (var2 >= nextStartAttemptMillis) {
-               int var4 = 0;
-
-               for (ChunkyRoadAwareCoordinator.Region var6 : plan.regions) {
-                  String var7 = regionState(var1, var6.x, var6.z);
-                  if (!"READY".equals(var7)) {
-                     var4++;
-                     requestReadinessRegion(var1, var6.x, var6.z);
+               if (!(var1 instanceof ServerLevel level)) return;
+               int waiting = 0;
+               int unavailable = 0;
+               for (Region region : plan.regions) {
+                  ReadinessState state = PlanningReadinessApi.regionState(level, region.x, region.z);
+                  // 队列满时未认领的区域需要重新请求。查询异常也再向提供方确认一次。
+                  if (state == ReadinessState.NOT_STARTED || state == ReadinessState.UNKNOWN) {
+                     state = PlanningReadinessApi.requestRegion(level, region.x, region.z);
                   }
+                  if (state == ReadinessState.UNKNOWN) unavailable++;
+                  else if (!state.canStart()) waiting++;
                }
-
-               if (var4 > 0) {
-                  showPreflightActionBar(var0, plan.regions.size() - var4, plan.regions.size());
+               plan.waiting = waiting;
+               plan.unavailable = unavailable;
+               if (waiting > 0) {
+                  showPreflightActionBar(var0, plan.regions.size() - waiting - unavailable, plan.regions.size());
                } else {
+                  if (unavailable > 0) {
+                     log("RoadWeaver readiness unavailable for " + unavailable
+                           + " regions after recheck. Continuing without marking them ready.");
+                  }
                   int var8 = Math.max(8, plan.radiusChunks * 16);
                   execute(var0, var1, "chunky world " + plan.worldId);
                   execute(var0, var1, "chunky center " + plan.centerX + " " + plan.centerZ);
@@ -246,6 +254,7 @@ public final class ChunkyRoadAwareCoordinator {
 
                   if (!reflection().hasActiveChunkyTask()) {
                      setRoadWeaverExclusive(false);
+                     setRoadWeaverPreflight(true);
                      activeChunkyTask = false;
                      awaitingTaskRegistration = true;
                      nextStartAttemptMillis = var2 + 2000L;
@@ -279,14 +288,6 @@ public final class ChunkyRoadAwareCoordinator {
       for (ChunkyRoadAwareCoordinator.Region var3 : var1.regions) {
          requestReadinessRegion(var0, var3.x, var3.z);
       }
-   }
-
-   private static String regionState(Object var0, int var1, int var2) {
-      if (!(var0 instanceof ServerLevel var3)) {
-         return "UNSUPPORTED";
-      }
-      ReadinessState var4 = PlanningReadinessApi.regionState(var3, var1, var2);
-      return var4 == null ? "UNSUPPORTED" : var4.name();
    }
 
    private static void requestReadinessRegion(Object var0, int var1, int var2) {
@@ -333,6 +334,7 @@ public final class ChunkyRoadAwareCoordinator {
       awaitingTaskRegistration = false;
       nextStartAttemptMillis = 0L;
       setRoadWeaverPreflight(false);
+      setRoadWeaverExclusive(false);
       plan = null;
       deletePlan(var2);
    }
@@ -379,10 +381,14 @@ public final class ChunkyRoadAwareCoordinator {
             log(
                "RoadWeaver readiness progress: "
                   + var3
-                  + "; Chunky completed="
+                  + "; Chunky selection="
+                  + plan.regions.size()
+                  + ", completed="
                   + plan.completed
                   + ", waiting="
-                  + plan.regions.size()
+                  + plan.waiting
+                  + ", unavailable="
+                  + plan.unavailable
                   + ", active="
                   + activeChunkyTask
                   + "."
@@ -584,6 +590,8 @@ public final class ChunkyRoadAwareCoordinator {
       private final Object level;
       private final Deque<ChunkyRoadAwareCoordinator.Region> regions;
       private int completed;
+      private int waiting;
+      private int unavailable;
       private boolean wholeTaskDispatched;
 
       private Plan(

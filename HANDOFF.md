@@ -1,5 +1,15 @@
 # Chunky AutoGen 开发交接
 
+## 2026-12-27 17:08 选区切换实测清单
+
+- [x] 核对取消半径 128 预检、切换半径 100 及 32 时的独占交接、待办数量和通道显示。半径 100 完成 40,401 块，半径 32 完成 4,225 块。原 15 个超范围区域最终就绪，连接失败与采样器关闭详见道路清单。
+- [x] `waiting` 按仍待规划的区域计，`unavailable` 单列。未认领和状态未知的区域再请求一次。持续未知时按 API 约定降级，保留未知状态。已派发与就绪分开登记。延迟注册、恢复旧任务、取消和完成时同步预检与独占标记。
+- [x] 17:25:11 首次三条世界随机源告警，本轮合计十条，均由蜜蜂 `class_4466$class_4473` 构造触发。将服务端工作线程上的随机源替换覆盖到 `4472`、`4473` 两个目标。主线程和客户端继续使用原随机源。
+- [x] 19:29 已核对启用包 `plaincraft-chunky-autogen-0.7.47-chunky-runtime.jar`，646,947 字节，SHA-256 `a31a3caa701bcca99820e9e5c2bdd89eddea185dfddce8016d7492920796feff`。
+- [ ] R7/R10 重走半径 128 → 取消 → 100 → 32。记录区域就绪、已派发、实际完成、独占让出和停服续接。对照 C2ME 线程栈。另有 5 条加载物品属性失败日志，出现 `minecraft:knockback_resistance` 和 `minecraft:movement_speed`，待追溯物品来源。
+
+离线 `check remapJar` 通过，本仓 Gradle 单测任务为 `NO-SOURCE`。`build/selection-1708/replay.log` 记录生产协调器搭配替身服务的回放，覆盖重新认领、未知确认、切区、延迟注册、取消、完成和停止。`build/bee-1708-4472` 及 `build/bee-1708-4473` 中两份实际中间映射类经 Fabric Loader 0.20.1 和 Mixin 0.8.7 转换，ASM 校验 16 + 10 个方法，`-Xverify:all` 构造对照共 16 组通过。实机隔离服保持暂停。
+
 ## 2026-12-27 并行生成结构中的蜜蜂
 
 16:45 部署并复核启用的 `plaincraft-chunky-autogen-0.7.47-chunky-runtime.jar`，646,784 字节，SHA-256 `17efc7712f86ac37cfce5b40e951cc2a47e65e08ee904a7a3ec6cf30cba06f43`。
