@@ -51,6 +51,7 @@ public abstract class GenerationTaskMixin {
       require = 0
    )
    private void plaincraft$taskStarted(CallbackInfo var1) {
+      ChunkyRoadAwareCoordinator.onTaskStarted(this);
       BenchmarkMetadata.logTask(this);
       MixinSelfAudit.log();
       BiomeOptimizerTelemetryBridge.reset();

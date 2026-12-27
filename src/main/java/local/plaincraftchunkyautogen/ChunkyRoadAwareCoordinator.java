@@ -31,7 +31,8 @@ public final class ChunkyRoadAwareCoordinator {
    private static final Object LOCK = new Object();
    private static final AtomicReference<ChunkyRoadAwareCoordinator.Reflection> REFLECTION = new AtomicReference<>();
    private static ChunkyRoadAwareCoordinator.Plan plan;
-   private static boolean activeChunkyTask;
+   // Chunky 在 run 返回前就移除世界索引。保留本次派发的实例，才能识别取消后晚到的结束通知。
+   private static Object activeChunkyTask;
    private static boolean awaitingTaskRegistration;
    private static boolean cancelRequested;
    private static long nextStartAttemptMillis;
@@ -46,7 +47,7 @@ public final class ChunkyRoadAwareCoordinator {
    public static boolean intercept(Object var0, Object var1, Object var2, String var3, double var4, double var6, String var8, int var9, int var10) {
       if (isOverworld(var3) && roadWeaverAvailable(var2)) {
          synchronized (LOCK) {
-            if (plan != null && !sameSelection(plan, var3, var4, var6, var9, var8)) {
+            if (plan != null && (cancelRequested || !sameSelection(plan, var3, var4, var6, var9, var8))) {
                cancelLocked(var1, var2);
             }
 
@@ -58,7 +59,7 @@ public final class ChunkyRoadAwareCoordinator {
                log("Chunky selection queued behind RoadWeaver readiness: " + plan.regions.size() + " regions.");
             }
 
-            if (!activeChunkyTask) setRoadWeaverPreflight(true);
+            if (activeChunkyTask == null) setRoadWeaverPreflight(true);
             startWholeSelectionWhenReadyLocked(var1, var2);
             return true;
          }
@@ -75,18 +76,19 @@ public final class ChunkyRoadAwareCoordinator {
                ChunkyRoadAwareCoordinator.Plan var3 = loadPlan(var0, var8);
                if (var3 != null) {
                   plan = var3;
-                  boolean var4 = plan.wholeTaskDispatched && reflection().hasActiveChunkyTask();
-                  if (!var4) {
+                  activeChunkyTask = plan.wholeTaskDispatched ? reflection().tasks().get(plan.worldId) : null;
+                  if (activeChunkyTask == null) {
                      plan.wholeTaskDispatched = false;
+                     requestRegions(var8, plan);
+                  } else {
+                     markAllRegionsDispatchedLocked(var8, plan);
                   }
 
-                  if (!var4) requestRegions(var8, plan);
-                  activeChunkyTask = var4;
                   awaitingTaskRegistration = false;
                   nextStartAttemptMillis = 0L;
-                  setRoadWeaverPreflight(!activeChunkyTask);
-                  setRoadWeaverExclusive(activeChunkyTask);
-                  log("Restored Chunky RoadWeaver queue: remaining=" + plan.regions.size() + ", activeTask=" + activeChunkyTask + ".");
+                  setRoadWeaverPreflight(activeChunkyTask == null);
+                  setRoadWeaverExclusive(activeChunkyTask != null);
+                  log("Restored Chunky RoadWeaver queue: remaining=" + plan.regions.size() + ", activeTask=" + (activeChunkyTask != null) + ".");
                }
             }
 
@@ -99,7 +101,7 @@ public final class ChunkyRoadAwareCoordinator {
                return;
             }
 
-            if (!activeChunkyTask) startWholeSelectionWhenReadyLocked(var0, var9);
+            if (activeChunkyTask == null) startWholeSelectionWhenReadyLocked(var0, var9);
             logProgressIfDue(var9);
          }
       } catch (Throwable var7) {
@@ -111,17 +113,36 @@ public final class ChunkyRoadAwareCoordinator {
       }
    }
 
+   /** 小选区可能在两次服务器刻之间注册并结束，任务线程进入 run 时也核对一次。 */
+   public static void onTaskStarted(Object task) {
+      synchronized (LOCK) {
+         if (plan != null && awaitingTaskRegistration && task != null && reflection().tasks().get(plan.worldId) == task) {
+            confirmTaskLocked(task);
+         }
+      }
+   }
+
+   private static void confirmTaskLocked(Object task) {
+      activeChunkyTask = task;
+      awaitingTaskRegistration = false;
+      nextStartAttemptMillis = 0L;
+      setRoadWeaverPreflight(false);
+      setRoadWeaverExclusive(true);
+      markAllRegionsDispatchedLocked(plan.level, plan);
+      log("Chunky started one RoadWeaver-ready whole selection: regions=" + plan.regions.size() + ", radiusChunks=" + plan.radiusChunks + ".");
+   }
+
    public static void onTaskFinished(Object var0, int var1) {
       synchronized (LOCK) {
-         if (plan != null && activeChunkyTask) {
-            activeChunkyTask = false;
+         if (plan != null && (activeChunkyTask == null || activeChunkyTask != var0)) return;
+         if (plan != null) {
+            activeChunkyTask = null;
             awaitingTaskRegistration = false;
             nextStartAttemptMillis = 0L;
             setRoadWeaverPreflight(false);
             setRoadWeaverExclusive(false);
             boolean var3 = reflection().taskStopped(var0);
             if (!var3 && !cancelRequested) {
-               markAllRegionsDispatchedLocked(plan.level, plan);
                plan.completed = plan.regions.size();
                log("Chunky RoadWeaver whole selection completed: regions=" + plan.completed + ".");
                boolean var10 = plan.isStartup();
@@ -157,7 +178,7 @@ public final class ChunkyRoadAwareCoordinator {
    public static void cancelPending() {
       synchronized (LOCK) {
          cancelRequested = true;
-         if (!activeChunkyTask) {
+         if (activeChunkyTask == null) {
             Path var1 = plan == null ? null : plan.statePath;
             plan = null;
             cancelRequested = false;
@@ -189,20 +210,12 @@ public final class ChunkyRoadAwareCoordinator {
    }
 
    private static void startWholeSelectionWhenReadyLocked(Object var0, Object var1) {
-      if (plan != null && !activeChunkyTask && !plan.regions.isEmpty() && !cancelRequested) {
+      if (plan != null && activeChunkyTask == null && !plan.regions.isEmpty() && !cancelRequested) {
          long var2 = System.currentTimeMillis();
-         if (reflection().hasActiveChunkyTask()) {
-            if (awaitingTaskRegistration) {
-               awaitingTaskRegistration = false;
-               nextStartAttemptMillis = 0L;
-               activeChunkyTask = true;
-               setRoadWeaverPreflight(false);
-               setRoadWeaverExclusive(true);
-               plan.wholeTaskDispatched = true;
-               savePlan(plan);
-               markAllRegionsDispatchedLocked(var1, plan);
-               log("Chunky registered the confirmed RoadWeaver-ready whole selection after a delayed start.");
-            }
+         var tasks = reflection().tasks();
+         if (!tasks.isEmpty()) {
+            Object task = tasks.get(plan.worldId);
+            if (awaitingTaskRegistration && task != null) confirmTaskLocked(task);
          } else {
             if (awaitingTaskRegistration) {
                if (var2 < nextStartAttemptMillis) {
@@ -248,29 +261,23 @@ public final class ChunkyRoadAwareCoordinator {
                   plan.wholeTaskDispatched = true;
                   savePlan(plan);
                   execute(var0, var1, "chunky start");
-                  if (!reflection().hasActiveChunkyTask()) {
+                  Object task = reflection().tasks().get(plan.worldId);
+                  if (task == null) {
                      execute(var0, var1, "chunky confirm");
+                     task = reflection().tasks().get(plan.worldId);
                   }
 
-                  if (!reflection().hasActiveChunkyTask()) {
+                  if (task == null) {
                      setRoadWeaverExclusive(false);
                      setRoadWeaverPreflight(true);
-                     activeChunkyTask = false;
                      awaitingTaskRegistration = true;
-                     nextStartAttemptMillis = var2 + 2000L;
-                     savePlan(plan);
+                     nextStartAttemptMillis = var2 + START_CONFIRM_GRACE_MILLIS;
                      if (var2 - lastStartFailureLogMillis >= 30000L) {
                         lastStartFailureLogMillis = var2;
                         log("Chunky did not register the confirmed RoadWeaver-ready whole selection; waiting 2000ms before retrying.");
                      }
                   } else {
-                     awaitingTaskRegistration = false;
-                     nextStartAttemptMillis = 0L;
-                     activeChunkyTask = true;
-                     plan.wholeTaskDispatched = true;
-                     savePlan(plan);
-                     markAllRegionsDispatchedLocked(var1, plan);
-                     log("Chunky started one RoadWeaver-ready whole selection: regions=" + plan.regions.size() + ", radiusChunks=" + plan.radiusChunks + ".");
+                     confirmTaskLocked(task);
                   }
                }
             }
@@ -325,12 +332,12 @@ public final class ChunkyRoadAwareCoordinator {
 
    private static void cancelLocked(Object var0, Object var1) {
       Path var2 = plan == null ? planPath(var0) : plan.statePath;
-      if (activeChunkyTask) {
+      if (activeChunkyTask != null && reflection().tasks().get(plan.worldId) == activeChunkyTask) {
          execute(var0, var1, "chunky cancel");
          execute(var0, var1, "chunky confirm");
       }
 
-      activeChunkyTask = false;
+      activeChunkyTask = null;
       awaitingTaskRegistration = false;
       nextStartAttemptMillis = 0L;
       setRoadWeaverPreflight(false);
@@ -390,7 +397,7 @@ public final class ChunkyRoadAwareCoordinator {
                   + ", unavailable="
                   + plan.unavailable
                   + ", active="
-                  + activeChunkyTask
+                  + (activeChunkyTask != null)
                   + "."
             );
          }
@@ -756,16 +763,12 @@ public final class ChunkyRoadAwareCoordinator {
          }
       }
 
-      private boolean hasActiveChunkyTask() {
+      private Map<?, ?> tasks() {
          try {
             Object var1 = this.chunkyProviderGet.invoke(null);
-            if (this.generationTasks.invoke(var1) instanceof Map var3 && !var3.isEmpty()) {
-               return true;
-            }
-
-            return false;
+            return this.generationTasks.invoke(var1) instanceof Map<?, ?> tasks ? tasks : Map.of();
          } catch (Throwable var4) {
-            return false;
+            return Map.of();
          }
       }
 

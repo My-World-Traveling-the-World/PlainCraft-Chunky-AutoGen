@@ -1,5 +1,13 @@
 # Chunky AutoGen 开发交接
 
+## 2026-12-27 晚间
+
+20:21 已核对客户端启用的 `plaincraft-chunky-autogen-0.7.47-chunky-runtime.jar`，647,220 字节，SHA-256 `8711e9af7b71a57fbcc9798f14c7c9a1cf275c7ba6d586c77622daa1dcaa0b0a`。河流、长城、道路严格串行，隔离服暂停。
+
+- [x] P02 每次派发按主世界的实际 Chunky 任务实例登记。任务开始与服务端轮询共享确认入口，短任务在两刻之间完成也能核对身份。取消后同半径重选、旧任务晚到的成功或停止通知、其他世界任务均已覆盖。
+
+JDK 21 使用客户端启用的 Chunky 1.4.23 作为编译输入，`check remapJar` 通过。Gradle `test` 为 `NO-SOURCE`。生产协调器与替身服务的两组离线回放通过，日志为 `build/selection-p02/TestSelection.log` 与 `build/selection-p02/SelectionOwner.log`。新世界按下方顺序验证真实任务派发与独占交接。
+
 ## 2026-12-27 17:08 选区切换实测清单
 
 - [x] 核对取消半径 128 预检、切换半径 100 及 32 时的独占交接、待办数量和通道显示。半径 100 完成 40,401 块，半径 32 完成 4,225 块。原 15 个超范围区域最终就绪，连接失败与采样器关闭详见道路清单。
