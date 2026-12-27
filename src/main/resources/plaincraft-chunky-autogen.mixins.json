@@ -27,6 +27,7 @@
     "RaidManagerFreezeMixin",
     "FabricWorldChunkReleaseMixin",
     "BlockAttachedEntityRepairMixin",
+    "BeeHiveGoalRandomMixin",
     "DeltaFeatureBoundaryMixin",
     "TreePlacerRegionIndexMixin",
     "TreeShapeDecodeCacheMixin",
