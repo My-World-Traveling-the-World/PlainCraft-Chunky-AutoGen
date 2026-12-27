@@ -74,6 +74,16 @@ processResources {
     filesMatching('fabric.mod.json') { expand 'version': project.version }
 }
 
+// 独立回放提交许可与积压变化，使用临时工作目录，避免读取玩家配置。
+def checkIngest = tasks.register('checkIngest', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.output + sourceSets.main.output
+    mainClass = 'local.plaincraftchunkyautogen.IngestAdmissionCheck'
+    workingDir = layout.buildDirectory.dir('ingest-check').get().asFile
+    doFirst { workingDir.mkdirs() }
+}
+check.dependsOn(checkIngest)
+
 // 已删除 —— processResources 本来就会把 src/main/resources 下的 fabric.mod.json /
 // *.mixins.json / *.accesswidener 打进产物，再手写一遍会撞
 // "Entry fabric.mod.json is a duplicate but no duplicate handling strategy has been set"。

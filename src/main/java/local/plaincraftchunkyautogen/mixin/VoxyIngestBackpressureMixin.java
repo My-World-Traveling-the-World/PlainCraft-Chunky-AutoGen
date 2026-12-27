@@ -37,17 +37,7 @@ public abstract class VoxyIngestBackpressureMixin {
       require = 0
    )
    private void plaincraft$applyChunkyBackpressure(CallbackInfoReturnable<Boolean> var1) {
-      VoxyChunkyBackpressure.beforeChunkyIngest(this::getTaskCount);
-   }
-
-   @Inject(
-      method = {"enqueueIngest"},
-      at = {@At("RETURN")},
-      remap = false,
-      require = 0
-   )
-   private void plaincraft$releaseChunkyAdmission(CallbackInfoReturnable<Boolean> var1) {
-      VoxyChunkyBackpressure.afterChunkyIngest();
+      VoxyChunkyBackpressure.observeChunkyIngest(this, this::getTaskCount);
    }
 
    @Redirect(
@@ -101,6 +91,7 @@ public abstract class VoxyIngestBackpressureMixin {
       require = 0
    )
    private void plaincraft$flushPendingIngestDispatches(CallbackInfo var1) {
+      VoxyChunkyBackpressure.onIngestShutdown(this);
       VoxyIngestBatchScheduler.flushOwner(this);
    }
 }

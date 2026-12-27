@@ -6,8 +6,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
-import java.util.concurrent.Semaphore;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.IntSupplier;
 
@@ -17,10 +15,8 @@ public final class VoxyChunkyBackpressure {
    private static final double PREDICTED_PRESSURE_CAP = 1.25;
    private static final StackWalker STACK_WALKER = StackWalker.getInstance();
    private static volatile VoxyChunkyBackpressure.Settings SETTINGS = VoxyChunkyBackpressure.Settings.load();
-   private static final Semaphore CHUNKY_INGEST_ADMISSION = new Semaphore(SETTINGS.ingestParallelism, true);
-   private static final ThreadLocal<Boolean> CHUNKY_INGEST_ADMITTED = new ThreadLocal<>();
-   private static final ThreadLocal<Integer> CHUNKY_SECTION_RESERVATION = new ThreadLocal<>();
-   private static final AtomicInteger RESERVED_SECTIONS = new AtomicInteger();
+   private static Object ingestOwner;
+   private static long suspendedSince;
    private static volatile IntSupplier backlogSupplier;
    private static volatile int currentBacklog;
    private static volatile int previousBacklog;
@@ -33,6 +29,7 @@ public final class VoxyChunkyBackpressure {
 
    static synchronized void reloadSettings() {
       SETTINGS = VoxyChunkyBackpressure.Settings.load();
+      suspendedSince = 0L;
       currentBacklog = 0;
       previousBacklog = 0;
       previousBacklogNanos = 0L;
@@ -120,76 +117,54 @@ public final class VoxyChunkyBackpressure {
       }
    }
 
-   public static void beforeChunkyIngest(IntSupplier var0) {
-      if (SETTINGS.enabled && isChunkyIngestCall()) {
-         backlogSupplier = var0;
-         long var1 = System.nanoTime();
-
-         while (!CHUNKY_INGEST_ADMISSION.tryAcquire()) {
-            if (Thread.interrupted()) {
-               Thread.currentThread().interrupt();
-               return;
-            }
-
-            if (System.nanoTime() - var1 >= SETTINGS.maxWaitNanos) {
-               logThrottled("Timed out waiting for exclusive Voxy ingest admission; continuing without admission lock.");
-               return;
-            }
-
-            LockSupport.parkNanos(SETTINGS.pollNanos);
-         }
-
-         CHUNKY_INGEST_ADMITTED.set(Boolean.TRUE);
-         int var3 = readBacklog(var0);
-
-         int var4;
-         for (var4 = SETTINGS.estimatedSectionsPerChunk; var3 + RESERVED_SECTIONS.get() + var4 > SETTINGS.sectionCreditLimit; var3 = readBacklog(var0)) {
-            if (Thread.currentThread().isInterrupted()) {
-               return;
-            }
-
-            if (System.nanoTime() - var1 >= SETTINGS.maxWaitNanos) {
-               logThrottled("Section credit wait timed out with backlog=" + var3 + ", reserved=" + RESERVED_SECTIONS.get() + ".");
-               break;
-            }
-
-            LockSupport.parkNanos(SETTINGS.pollNanos);
-         }
-
-         RESERVED_SECTIONS.addAndGet(var4);
-         CHUNKY_SECTION_RESERVATION.set(var4);
-         if (var3 >= SETTINGS.highWatermarkSections) {
-            logThrottled("Voxy ingest backlog reached " + var3 + " sections; pausing Chunky until it drains below " + SETTINGS.resumeWatermarkSections + ".");
-
-            while (var3 > SETTINGS.resumeWatermarkSections) {
-               if (Thread.currentThread().isInterrupted()) {
-                  return;
-               }
-
-               long var5 = System.nanoTime() - var1;
-               if (var5 >= SETTINGS.maxWaitNanos) {
-                  logThrottled("Voxy ingest backpressure timed out after " + SETTINGS.maxWaitSeconds + " seconds with " + var3 + " sections queued.");
-                  return;
-               }
-
-               LockSupport.parkNanos(SETTINGS.pollNanos);
-               var3 = readBacklog(var0);
-            }
-         }
-      }
+   /** 已生成的区块在服务端线程交给 Voxy。此处只登记队列，既不丢区块也不等待空位。 */
+   public static void observeChunkyIngest(Object owner, IntSupplier jobs) {
+      if (!SETTINGS.enabled || !isChunkyIngestCall()) return;
+      registerIngest(owner, jobs);
    }
 
-   public static void afterChunkyIngest() {
-      Integer var0 = CHUNKY_SECTION_RESERVATION.get();
-      if (var0 != null) {
-         CHUNKY_SECTION_RESERVATION.remove();
-         RESERVED_SECTIONS.addAndGet(-var0);
-      }
+   static synchronized void registerIngest(Object owner, IntSupplier jobs) {
+      if (ingestOwner == owner && backlogSupplier != null) return;
+      ingestOwner = owner;
+      backlogSupplier = jobs;
+      currentBacklog = 0;
+      previousBacklogNanos = 0L;
+      backlogSlopePerSecond = 0.0;
+      suspendedSince = 0L;
+   }
 
-      if (Boolean.TRUE.equals(CHUNKY_INGEST_ADMITTED.get())) {
-         CHUNKY_INGEST_ADMITTED.remove();
-         CHUNKY_INGEST_ADMISSION.release();
+   public static synchronized void onIngestShutdown(Object owner) {
+      if (ingestOwner != owner) return;
+      ingestOwner = null;
+      backlogSupplier = null;
+      currentBacklog = 0;
+      previousBacklogNanos = 0L;
+      backlogSlopePerSecond = 0.0;
+      suspendedSince = 0L;
+   }
+
+   /** 只由 Chunky 提交线程调用。为即将交付的并行区块留出空间，积压时让现有请求先完成。 */
+   static synchronized boolean allowSubmission(int backlog, int inFlight, long now) {
+      Settings settings = SETTINGS;
+      if (!settings.enabled || backlogSupplier == null) return true;
+      int deliveries = Math.min(inFlight + 1, settings.ingestParallelism);
+      long required = (long) backlog + (long) deliveries * settings.estimatedSectionsPerChunk;
+      boolean full = backlog > 0 && (backlog >= settings.highWatermarkSections || required > settings.sectionCreditLimit);
+      if (!full && (suspendedSince == 0L || backlog <= settings.resumeWatermarkSections)) {
+         suspendedSince = 0L;
+         return true;
       }
+      if (suspendedSince == 0L) {
+         suspendedSince = now;
+         logThrottled("Voxy 积压 " + backlog + " 节，Chunky 暂缓提交新区块，等待在途 " + inFlight + " 块回交。");
+      }
+      // 上游计数卡住时每个超时周期只探测一块，避免所有生产线程一起放行。
+      if (inFlight == 0 && now - suspendedSince >= settings.maxWaitNanos) {
+         suspendedSince = now;
+         logThrottled("Voxy 等待 " + settings.maxWaitSeconds + " 秒后试投一块，剩余 " + backlog + " 节。");
+         return true;
+      }
+      return false;
    }
 
    public static void awaitFinalDrain() {
@@ -231,17 +206,19 @@ public final class VoxyChunkyBackpressure {
       return STACK_WALKER.walk(var0 -> var0.limit(24L).anyMatch(var0x -> var0x.getClassName().equals("org.popcraft.chunky.platform.FabricWorld")));
    }
 
-   private static int readBacklog(IntSupplier var0) {
+   /** 取数时不占用调度锁。切换世界后返回的旧读数或异常都不能覆盖新队列。 */
+   private static int readBacklog(IntSupplier jobs) {
+      if (backlogSupplier != jobs) return 0;
+      int backlog;
       try {
-         int var1 = Math.max(0, var0.getAsInt());
-         recordBacklog(var1);
-         currentBacklog = var1;
-         return var1;
-      } catch (Throwable var2) {
-         backlogSupplier = null;
-         currentBacklog = 0;
+         backlog = Math.max(0, jobs.getAsInt());
+      } catch (RuntimeException closed) {
+         synchronized (VoxyChunkyBackpressure.class) {
+            if (backlogSupplier == jobs) onIngestShutdown(ingestOwner);
+         }
          return 0;
       }
+      return recordBacklog(jobs, backlog);
    }
 
    private static int scaleLimit(int var0, int var1, int var2) {
@@ -257,14 +234,17 @@ public final class VoxyChunkyBackpressure {
       }
    }
 
-   private static synchronized void recordBacklog(int var0) {
+   private static synchronized int recordBacklog(IntSupplier jobs, int backlog) {
+      if (backlogSupplier != jobs) return 0;
       long var1 = System.nanoTime();
       VoxyChunkyBackpressure.BacklogTrend var3 = updateBacklogTrendForTest(
-         previousBacklog, previousBacklogNanos, backlogSlopePerSecond, var0, var1, SETTINGS.resumeWatermarkSections
+         previousBacklog, previousBacklogNanos, backlogSlopePerSecond, backlog, var1, SETTINGS.resumeWatermarkSections
       );
       previousBacklog = var3.backlog;
       previousBacklogNanos = var3.sampleNanos;
       backlogSlopePerSecond = var3.slopePerSecond;
+      currentBacklog = backlog;
+      return backlog;
    }
 
    private static int predictedBacklog() {

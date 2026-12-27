@@ -635,7 +635,7 @@ public final class AdaptiveChunkController {
    public static boolean awaitPermit(Semaphore var0) throws InterruptedException {
       while (activeTasks > 0) {
          VoxySaveBackpressure.refreshPressure();
-         VoxyChunkyBackpressure.currentBacklog();
+         int ingestBacklog = VoxyChunkyBackpressure.currentBacklog();
          TaskMemoryTelemetry.maybeSamplePeriodic();
          boolean var3 = turboModeActive();
          boolean var4 = playerProtectionApplies();
@@ -697,6 +697,7 @@ public final class AdaptiveChunkController {
          int var9 = guaranteedWorkingCount(var1);
          if ((!var4 || !PlayerChunkPriorityGuard.shouldHoldNewAdmissions(var27))
             && var27 < var1
+            && VoxyChunkyBackpressure.allowSubmission(ingestBacklog, var27, System.nanoTime())
             && ChunkyPressureTokenBucket.tryAcquire(var27, var9, var1, var25)
             && GLOBAL_IN_FLIGHT.compareAndSet(var27, var27 + 1)) {
             return true;
