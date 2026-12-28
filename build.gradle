@@ -85,6 +85,16 @@ def checkIngest = tasks.register('checkIngest', JavaExec) {
 }
 check.dependsOn(checkIngest)
 
+// 使用游戏的命令源和 Brigadier 解析生产命令树，覆盖手动操作的权限分界。
+def checkManualCommands = tasks.register('checkManualCommands', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'local.plaincraftchunkyautogen.ManualCommandCheck'
+    workingDir = layout.buildDirectory.dir('command-check').get().asFile
+    doFirst { workingDir.mkdirs() }
+}
+check.dependsOn(checkManualCommands)
+
 // 用独立的游戏与 Chunky 端口替身回放生产协调器，队列使用真实文件，替身不进入正式包。
 def selectionClasses = layout.buildDirectory.dir('selection-check/classes')
 def compileSelectionCheck = tasks.register('compileSelectionCheck', JavaCompile) {

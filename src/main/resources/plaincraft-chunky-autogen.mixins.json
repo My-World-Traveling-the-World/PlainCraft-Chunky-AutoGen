@@ -39,7 +39,6 @@
     "FabricWorldTelemetryMixin",
     "ChunkStatusStageTelemetryMixin",
     "TrekStructureHeightCacheMixin",
-    "ChunkyOperatorCommandPermissionMixin",
     "ManualChunkyServerAuthorityMixin",
     "ChunkPositionValidationMixin",
     "MinecraftServerSafetyMixin",

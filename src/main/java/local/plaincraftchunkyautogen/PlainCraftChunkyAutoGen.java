@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
@@ -75,32 +76,7 @@ public final class PlainCraftChunkyAutoGen implements ModInitializer {
          ChunkyRoadAwareCoordinator.onServerStopping(server);
          StartupCompletionCoordinator.onServerStopping(server);
       });
-      CommandRegistrationCallback.EVENT
-         .register(
-            (CommandRegistrationCallback)(var1, var2, var3) -> var1.register(
-                  Commands.literal("plaincraftchunky")
-                     .then(
-                        Commands.literal("start")
-                           .then(
-                              Commands.argument("radiusChunks", IntegerArgumentType.integer(1, 8192))
-                                 .then(
-                                    Commands.argument("workingCount", IntegerArgumentType.integer(0, 2048))
-                                       .executes(
-                                          var1x -> this.scheduleManualTask(
-                                                var1x.getSource(),
-                                                IntegerArgumentType.getInteger(var1x, "radiusChunks"),
-                                                IntegerArgumentType.getInteger(var1x, "workingCount")
-                                             )
-                                       )
-                                 )
-                           )
-                     )
-                     .then(Commands.literal("cancel").executes(var1x -> this.cancelManualTask(var1x.getSource())))
-                     .then(Commands.literal("enable").executes(var1x -> this.setEnabled(var1x.getSource(), true)))
-                     .then(Commands.literal("disable").executes(var1x -> this.setEnabled(var1x.getSource(), false)))
-                     .then(Commands.literal("status").executes(var1x -> this.sendStatus(var1x.getSource())))
-               )
-         );
+      CommandRegistrationCallback.EVENT.register((dispatcher, context, selection) -> registerManualCommands(dispatcher));
       ServerTickEvents.END_SERVER_TICK.register(this::onEndServerTick);
       System.out
          .println(
@@ -133,6 +109,26 @@ public final class PlainCraftChunkyAutoGen implements ModInitializer {
                + ", emptyPlayerRetrySeconds="
                + this.config.emptyPlayerRetrySeconds
          );
+   }
+
+   /** 根命令统一检查权限，所有手动预生成操作都要经过该节点。 */
+   void registerManualCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
+      var start = Commands.literal("start")
+         .then(Commands.argument("radiusChunks", IntegerArgumentType.integer(1, 8192))
+            .then(Commands.argument("workingCount", IntegerArgumentType.integer(0, 2048))
+               .executes(context -> scheduleManualTask(
+                  context.getSource(),
+                  IntegerArgumentType.getInteger(context, "radiusChunks"),
+                  IntegerArgumentType.getInteger(context, "workingCount")
+               ))));
+
+      dispatcher.register(Commands.literal("plaincraftchunky")
+         .requires(source -> source.hasPermission(2))
+         .then(start)
+         .then(Commands.literal("cancel").executes(context -> cancelManualTask(context.getSource())))
+         .then(Commands.literal("enable").executes(context -> setEnabled(context.getSource(), true)))
+         .then(Commands.literal("disable").executes(context -> setEnabled(context.getSource(), false)))
+         .then(Commands.literal("status").executes(context -> sendStatus(context.getSource()))));
    }
 
    public static void reloadConfigFromDisk() {

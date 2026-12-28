@@ -61,7 +61,7 @@
 ## 常用命令与快捷键
 
 - **客户端快捷键**：按 `P`（`key.plaincraft-chunky-autogen.open_manual_screen`，分类 `key.categories.plaincraft`）打开手动预生成控制界面。
-- **预生成控制命令**：
+- **预生成控制命令**（权限等级 2）
   - `/plaincraftchunky start <radiusChunks> <workingCount>`（需由玩家执行）
   - `/plaincraftchunky cancel`
   - `/plaincraftchunky enable` / `/plaincraftchunky disable`

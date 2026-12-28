@@ -1,5 +1,14 @@
 # Chunky AutoGen 开发交接
 
+## 2026-12-28　Q26 启动崩溃修复
+
+10:05:49 客户端在 `main` 入口加载时退出。新增停服回调后，编译器将命令注册方法从 `lambda$onInitialize$6` 排到 `$7`，`ChunkyOperatorCommandPermissionMixin` 仍指向 `$6`，触发 `InjectionError (0/6)`。已删除这个重定向，注册 `/plaincraftchunky` 时直接对根节点要求权限等级 2。五个子命令共用该限制。
+
+- [x] JDK 21 离线严格校验并执行 `check remapJar --rerun-tasks`。`checkManualCommands` 使用游戏命令源和 Brigadier 验证权限 0～4 以及启动参数两端，`checkIngest` 和 `checkSelection` 通过。见 `build/verify-chunky-command.log`。
+- [x] 使用客户端 Java 25、Fabric Loader 0.20.1、Minecraft 1.21.1 和相关依赖，在临时目录执行 Knot 入口加载。故障包复现 `0/6`，修复包与部署后回读的包均通过 Mixin 转换、`onInitialize` 和五个子命令的实际注册。见 `build/command-knot` 下的 `crash.log`、`fixed.log` 和 `deployed.log`。
+- [x] 10:10:16 替换 WAYFARING 的 `plaincraft-chunky-autogen-0.7.47-chunky-runtime.jar`，647,288 字节，SHA-256 `0b471555706af968a339d949bdbe3bcebd0f4637e43c4a3014ac4124affbb531`。复核 524 个文件，仅此包变化。故障包与记录在 `_audit/Q26-Q32-20261228/chunky-100549/`。
+- [ ] 下次客户端完整启动时核对主菜单、进档和手动预生成。此次故障发生在加载世界之前，两套巨构的 Voxy 远景仍待进档核对。
+
 ## 2026-12-28　Q26 换档恢复与空闲查盘
 
 09:51:56 已替换 WAYFARING 当前启用的自动预生成包，SHA-256 与本节正式包一致。原包备份在工作区 `_audit/Q26-Q32-20261228/originals`，核对记录见同目录 `manifest.json`。本次与河流、长城、道路一起替换 4 个文件，另外 520 个文件逐一核对一致。

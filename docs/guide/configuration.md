@@ -73,10 +73,10 @@
 
 | 命令 | 权限 | 说明 |
 | --- | --- | --- |
-| `/plaincraftchunky start <radiusChunks> <workingCount>` | 玩家可执行 | 以玩家当前位置为中心立即启动 Chunky 任务（半径 `1..8192`，工作数 `0..2048`） |
-| `/plaincraftchunky cancel` | 默认 | 执行 `chunky cancel` 与 `chunky confirm` 并重置状态 |
-| `/plaincraftchunky enable` / `disable` | 默认 | 动态开启/关闭自动预生成调度 |
-| `/plaincraftchunky status` | 默认 | 查看当前自动任务与调度摘要 |
+| `/plaincraftchunky start <radiusChunks> <workingCount>` | 权限等级 2 的玩家 | 以玩家当前位置为中心立即启动 Chunky 任务（半径 `1..8192`，工作数 `0..2048`） |
+| `/plaincraftchunky cancel` | 权限等级 2 | 执行 `chunky cancel` 与 `chunky confirm` 并重置状态 |
+| `/plaincraftchunky enable` / `disable` | 权限等级 2 | 动态开启/关闭自动预生成调度 |
+| `/plaincraftchunky status` | 权限等级 2 | 查看当前自动任务与调度摘要 |
 | `/plaincraftchunktime status` | 默认 | 查看昼夜规则、自动冻结开关与当前 Chunky 任务状态 |
 | `/plaincraftchunktime on` / `off` | 权限等级 2 | 手动开启或冻结 `doDaylightCycle` |
 | `/plaincraftchunktime auto on` / `auto off` | 权限等级 2 | 开启/关闭自动冻结；关闭时会立即恢复由本模组暂停的昼夜循环 |
