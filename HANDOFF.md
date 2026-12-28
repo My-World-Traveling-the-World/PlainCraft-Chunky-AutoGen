@@ -2,12 +2,12 @@
 
 ## 2026-12-28　同类回调编号排查
 
-已在本地构建 `3ba68224b5a9d7d64b9f8593bae74553be4e84554a58018a1850f8235c570624`。10:10 部署记录属于下方启动修复包。
+10:46:04 已将 `bc8424b` 构建的 `plaincraft-chunky-autogen-0.7.47-chunky-runtime.jar` 原位部署到 WAYFARING，替换 10:10 的启动修复包。回读 645,952 字节，SHA-256 `3ba68224b5a9d7d64b9f8593bae74553be4e84554a58018a1850f8235c570624`。客户端内该模组 ID 只出现一次。本批共替换 3 个启用包，另外 521 个文件逐一核对一致。原包和核对清单位于工作区 `_audit/mixin-targets-20261228/deployment/`。
 
 - `GenerationTask.run` 在 `thenCompose` 和 `whenComplete` 注册回调时接入新区块标记、提交计时和额度归还。上游进度回调抛异常时也执行收尾。
 - `FabricWorld.getChunkAtAsync` 保留上游释放区块票的回调和服务器执行器。加载失败或摄取队列已追平时直接调用。存在积压时共用一次轮询，等到提交时记录的水位或 3 秒超时，再送回服务器线程调用一次。旧实现还会额外反射移除同一张票。
 - C2ME 的 CPU 准备计时取 `CLDataUtil.worldgen_data_root$createForArea` 的起止点。当前覆盖数据组装过程。
-- `check` 与 `build` 完整重跑通过。临时上游副本改号后，10:10 版的标记和释放注入均报 `InvalidInjectionException`，进程仍返回 0。新包在原版、改号版分别做了 Knot 转换、正常和异常完成回调、命令注册测试。记录见 `build/verify-callback.log` 和 `build/command-knot/callback-*.log`。进档后的实际积压与释放节奏待实测。
+- `check` 与 `build` 完整重跑通过。临时上游副本改号后，10:10 版的标记和释放注入均报 `InvalidInjectionException`，进程仍返回 0。部署后直接从客户端 `mods` 加载新包，原版和改号版均通过 Fabric Knot 转换、新旧区块标记、正常和异常完成回调、五个子命令注册检查。记录见 `build/verify-callback.log` 和 `build/command-knot/callback-deployed-verified*.log`。进档后的实际积压与释放节奏待实测。
 
 ## 2026-12-28　Q26 启动崩溃修复
 
