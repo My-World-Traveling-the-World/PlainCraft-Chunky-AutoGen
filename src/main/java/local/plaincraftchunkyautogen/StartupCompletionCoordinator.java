@@ -18,6 +18,11 @@ public final class StartupCompletionCoordinator {
    private StartupCompletionCoordinator() {
    }
 
+   static void onServerStopping(Object server) {
+      PENDING.updateAndGet(pending -> pending != null && pending.server == server ? null : pending);
+      AUTOMATIC_SCHEDULER_STATE.updateAndGet(state -> state != null && state.server == server ? null : state);
+   }
+
    public static void defer(Object var0, Object var1, String var2) {
       if (ChunkyRoadAwareCoordinator.hasPendingStartupQueue(var1, var2)) {
          StartupCompletionCoordinator.Pending var10 = new StartupCompletionCoordinator.Pending(var0, var1, var2);

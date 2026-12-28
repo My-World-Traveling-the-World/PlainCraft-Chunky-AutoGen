@@ -28,6 +28,7 @@ ext.compatGameJars = providers.provider {
 }
 apply from: 'gradle/compat-inputs.gradle'
 def prepareCompat = tasks.named('prepareCompatInputs')
+def roadContract = files(rootProject.file("../plaincraft-worldgen-api/api/build/contract/roadweaver-api-contract-named.jar"))
 
 dependencies {
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
@@ -40,7 +41,7 @@ dependencies {
     modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
     // RoadWeaver 对外契约（标准 API）。compileOnly：运行期由独立部署的
     // roadweaver_api mod 提供，本工程不打包。
-    compileOnly files(rootProject.file("../plaincraft-worldgen-api/api/build/contract/roadweaver-api-contract-named.jar"))
+    compileOnly roadContract
 
     // 旧 Loom 不能直接读取部分上游发行件的元数据，编译时使用自动转换的签名。
     compileOnly files(compatCompilerInputs).builtBy(prepareCompat)
@@ -83,6 +84,23 @@ def checkIngest = tasks.register('checkIngest', JavaExec) {
     doFirst { workingDir.mkdirs() }
 }
 check.dependsOn(checkIngest)
+
+// 用独立的游戏与 Chunky 端口替身回放生产协调器，队列使用真实文件，替身不进入正式包。
+def selectionClasses = layout.buildDirectory.dir('selection-check/classes')
+def compileSelectionCheck = tasks.register('compileSelectionCheck', JavaCompile) {
+    source fileTree('src/selectionTest/java') { include '**/*.java' }
+    source file('src/main/java/local/plaincraftchunkyautogen/ChunkyRoadAwareCoordinator.java')
+    classpath = roadContract
+    destinationDirectory = selectionClasses
+}
+def checkSelection = tasks.register('checkSelection', JavaExec) {
+    dependsOn compileSelectionCheck
+    classpath = files(selectionClasses) + roadContract
+    mainClass = 'local.plaincraftchunkyautogen.SelectionSessionCheck'
+    workingDir = layout.buildDirectory.dir('selection-check/run').get().asFile
+    doFirst { workingDir.mkdirs() }
+}
+check.dependsOn(checkSelection)
 
 // 已删除 —— processResources 本来就会把 src/main/resources 下的 fabric.mod.json /
 // *.mixins.json / *.accesswidener 打进产物，再手写一遍会撞

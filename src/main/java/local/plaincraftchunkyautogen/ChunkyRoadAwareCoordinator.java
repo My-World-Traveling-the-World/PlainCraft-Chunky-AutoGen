@@ -2,10 +2,12 @@ package local.plaincraftchunkyautogen;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
@@ -30,6 +32,10 @@ public final class ChunkyRoadAwareCoordinator {
    private static final long START_CONFIRM_GRACE_MILLIS = 2000L;
    private static final Object LOCK = new Object();
    private static final AtomicReference<ChunkyRoadAwareCoordinator.Reflection> REFLECTION = new AtomicReference<>();
+   // 每个存档的主世界同名。服务器实例决定队列归属，磁盘只在本次开档恢复时探测。
+   private static Object currentServer;
+   private static boolean restorePending;
+   private static long nextRestoreAttemptMillis;
    private static ChunkyRoadAwareCoordinator.Plan plan;
    // Chunky 在 run 返回前就移除世界索引。保留本次派发的实例，才能识别取消后晚到的结束通知。
    private static Object activeChunkyTask;
@@ -44,15 +50,43 @@ public final class ChunkyRoadAwareCoordinator {
    private ChunkyRoadAwareCoordinator() {
    }
 
+   static void onServerStarted(Object server) {
+      synchronized (LOCK) {
+         if (currentServer == server) return;
+         releaseSessionLocked();
+         currentServer = server;
+         restorePending = true;
+      }
+   }
+
+   static void onServerStopping(Object server) {
+      synchronized (LOCK) {
+         if (currentServer == server) releaseSessionLocked();
+      }
+   }
+
+   private static void releaseSessionLocked() {
+      // 停服只解绑，未完成的选区留给原存档续接。用户已取消时才丢弃磁盘队列。
+      if (plan != null && cancelRequested) deletePlan(plan.statePath);
+      clearPlanLocked();
+      currentServer = null;
+      restorePending = false;
+      nextRestoreAttemptMillis = 0L;
+      lastPreflightActionBarMillis = 0L;
+      lastProgressLogMillis = 0L;
+   }
+
    public static boolean intercept(Object var0, Object var1, Object var2, String var3, double var4, double var6, String var8, int var9, int var10) {
       if (isOverworld(var3) && roadWeaverAvailable(var2)) {
          synchronized (LOCK) {
+            if (var1 != currentServer) return true;
             if (plan != null && (cancelRequested || !sameSelection(plan, var3, var4, var6, var9, var8))) {
                cancelLocked(var1, var2);
             }
 
             if (plan == null) {
                plan = ChunkyRoadAwareCoordinator.Plan.create(var1, var2, var3, var4, var6, var9, var8, var10);
+               restorePending = false;
                cancelRequested = false;
                savePlan(plan);
                requestRegions(var2, plan);
@@ -68,41 +102,14 @@ public final class ChunkyRoadAwareCoordinator {
       }
    }
 
-   public static void onServerTick(Object var0) {
+   public static void onServerTick(Object server) {
       try {
          synchronized (LOCK) {
-            if (plan == null) {
-               Object var8 = reflection().overworld(var0);
-               ChunkyRoadAwareCoordinator.Plan var3 = loadPlan(var0, var8);
-               if (var3 != null) {
-                  plan = var3;
-                  activeChunkyTask = plan.wholeTaskDispatched ? reflection().tasks().get(plan.worldId) : null;
-                  if (activeChunkyTask == null) {
-                     plan.wholeTaskDispatched = false;
-                     requestRegions(var8, plan);
-                  } else {
-                     markAllRegionsDispatchedLocked(var8, plan);
-                  }
-
-                  awaitingTaskRegistration = false;
-                  nextStartAttemptMillis = 0L;
-                  setRoadWeaverPreflight(activeChunkyTask == null);
-                  setRoadWeaverExclusive(activeChunkyTask != null);
-                  log("Restored Chunky RoadWeaver queue: remaining=" + plan.regions.size() + ", activeTask=" + (activeChunkyTask != null) + ".");
-               }
-            }
-
-            if (plan == null || cancelRequested) {
-               return;
-            }
-
-            Object var9 = plan.level;
-            if (var9 == null) {
-               return;
-            }
-
-            if (activeChunkyTask == null) startWholeSelectionWhenReadyLocked(var0, var9);
-            logProgressIfDue(var9);
+            if (server != currentServer) return;
+            if (restorePending) restorePlanLocked(server);
+            if (plan == null || cancelRequested) return;
+            if (activeChunkyTask == null) startWholeSelectionWhenReadyLocked(server, plan.level);
+            logProgressIfDue(plan.level);
          }
       } catch (Throwable var7) {
          long var2 = System.currentTimeMillis();
@@ -111,6 +118,30 @@ public final class ChunkyRoadAwareCoordinator {
             log("RoadWeaver coordinator tick failed and will retry: " + var7);
          }
       }
+   }
+
+   private static void restorePlanLocked(Object server) throws IOException {
+      long now = System.currentTimeMillis();
+      if (now < nextRestoreAttemptMillis) return;
+      Object level = reflection().overworld(server);
+      if (level == null) return;
+      // 路径尚不可用或读取失败时低频重试，不能把暂时读不到当成空档。
+      nextRestoreAttemptMillis = now + 2000L;
+      Path path = planPath(server);
+      if (path == null) return;
+      plan = loadPlan(server, level, path);
+      restorePending = false;
+      if (plan == null) return;
+      Object task = plan.wholeTaskDispatched ? reflection().tasks().get(plan.worldId) : null;
+      if (task == null) {
+         plan.wholeTaskDispatched = false;
+         setRoadWeaverExclusive(false);
+         setRoadWeaverPreflight(true);
+         requestRegions(level, plan);
+      } else {
+         confirmTaskLocked(task);
+      }
+      log("Restored Chunky RoadWeaver queue: remaining=" + plan.regions.size() + ", activeTask=" + (task != null) + ".");
    }
 
    /** 小选区可能在两次服务器刻之间注册并结束，任务线程进入 run 时也核对一次。 */
@@ -132,61 +163,43 @@ public final class ChunkyRoadAwareCoordinator {
       log("Chunky started one RoadWeaver-ready whole selection: regions=" + plan.regions.size() + ", radiusChunks=" + plan.radiusChunks + ".");
    }
 
-   public static void onTaskFinished(Object var0, int var1) {
+   public static void onTaskFinished(Object task, int callbacks) {
       synchronized (LOCK) {
-         if (plan != null && (activeChunkyTask == null || activeChunkyTask != var0)) return;
-         if (plan != null) {
-            activeChunkyTask = null;
-            awaitingTaskRegistration = false;
-            nextStartAttemptMillis = 0L;
-            setRoadWeaverPreflight(false);
-            setRoadWeaverExclusive(false);
-            boolean var3 = reflection().taskStopped(var0);
-            if (!var3 && !cancelRequested) {
-               plan.completed = plan.regions.size();
-               log("Chunky RoadWeaver whole selection completed: regions=" + plan.completed + ".");
-               boolean var10 = plan.isStartup();
-               String var5 = plan.worldId;
-               Object var6 = plan.server;
-               Path var7 = plan.statePath;
-               plan = null;
-               deletePlan(var7);
-               if (var10) {
-                  StartupCompletionCoordinator.completeCoordinatedStartup(var6, var5);
-               }
-            } else {
-               AdaptiveChunkController.allowCoordinatedContinuation(false);
-               cancelRequested = false;
-               Path var4 = plan.statePath;
-               plan = null;
-               deletePlan(var4);
-               log("Chunky whole-selection task stopped; readiness queue cancelled.");
-            }
-         } else {
+         if (plan == null || task == null || task != activeChunkyTask) return;
+         Plan finished = plan;
+         boolean stopped = reflection().taskStopped(task);
+         boolean cancelled = cancelRequested;
+         clearPlanLocked();
+         // Chunky 的停服回调可能早于本模组执行，保留原档可恢复的派发记录。
+         if (stopped && !cancelled && finished.server instanceof MinecraftServer server
+               && (!server.isRunning() || server.isShutdown())) return;
+         deletePlan(finished.statePath);
+         if (stopped || cancelled) {
             AdaptiveChunkController.allowCoordinatedContinuation(false);
+            log("Chunky whole-selection task stopped; readiness queue cancelled.");
+            return;
+         }
+         log("Chunky RoadWeaver whole selection completed: regions=" + finished.regions.size() + ".");
+         if (finished.isStartup()) {
+            StartupCompletionCoordinator.completeCoordinatedStartup(finished.server, finished.worldId);
          }
       }
    }
 
    public static void cancel(Object var0, Object var1) {
       synchronized (LOCK) {
+         if (currentServer != var0) return;
          cancelRequested = true;
          cancelLocked(var0, var1);
       }
    }
 
-   public static void cancelPending() {
+   public static void cancelPending(Object server) {
       synchronized (LOCK) {
+         if (server != currentServer) return;
          cancelRequested = true;
          if (activeChunkyTask == null) {
-            Path var1 = plan == null ? null : plan.statePath;
-            plan = null;
-            cancelRequested = false;
-            awaitingTaskRegistration = false;
-            nextStartAttemptMillis = 0L;
-            setRoadWeaverPreflight(false);
-            setRoadWeaverExclusive(false);
-            deletePlan(var1);
+            cancelLocked(server, null);
          }
       }
    }
@@ -199,13 +212,15 @@ public final class ChunkyRoadAwareCoordinator {
 
    public static boolean hasPendingStartupQueue(Object var0, String var1) {
       synchronized (LOCK) {
-         return plan == null ? persistedPlanMatches(var0, var1, true) : plan.isStartup() && (var1 == null || plan.worldId.equals(var1));
+         if (var0 != currentServer || restorePending) return persistedPlanMatches(var0, var1, true);
+         return plan != null && plan.isStartup() && (var1 == null || plan.worldId.equals(var1));
       }
    }
 
    public static boolean hasPendingQueue(Object var0) {
       synchronized (LOCK) {
-         return plan != null || persistedPlanMatches(var0, null, false);
+         if (var0 != currentServer || restorePending) return persistedPlanMatches(var0, null, false);
+         return plan != null;
       }
    }
 
@@ -337,13 +352,21 @@ public final class ChunkyRoadAwareCoordinator {
          execute(var0, var1, "chunky confirm");
       }
 
+      clearPlanLocked();
+      restorePending = false;
+      deletePlan(var2);
+   }
+
+   private static void clearPlanLocked() {
       activeChunkyTask = null;
       awaitingTaskRegistration = false;
       nextStartAttemptMillis = 0L;
-      setRoadWeaverPreflight(false);
-      setRoadWeaverExclusive(false);
-      plan = null;
-      deletePlan(var2);
+      cancelRequested = false;
+      if (plan != null) {
+         plan = null;
+         setRoadWeaverPreflight(false);
+         setRoadWeaverExclusive(false);
+      }
    }
 
    private static boolean sameSelection(ChunkyRoadAwareCoordinator.Plan var0, String var1, double var2, double var4, int var6, String var7) {
@@ -474,58 +497,42 @@ public final class ChunkyRoadAwareCoordinator {
       }
    }
 
-   private static ChunkyRoadAwareCoordinator.Plan loadPlan(Object var0, Object var1) {
-      Path var2 = planPath(var0);
-      if (var1 != null && var2 != null && Files.isRegularFile(var2)) {
-         Properties var3 = new Properties();
-
-         try {
-            ChunkyRoadAwareCoordinator.Plan var17;
-            try (BufferedReader var4 = Files.newBufferedReader(var2, StandardCharsets.UTF_8)) {
-               var3.load(var4);
-               if (!"whole-selection".equals(var3.getProperty("dispatchMode", ""))) {
-                  log("Discarding legacy region-by-region Chunky queue; submit the selection again for whole-selection mode.");
-                  deletePlan(var2);
-                  return null;
-               }
-
-               ArrayDeque var5 = new ArrayDeque();
-               String var6 = var3.getProperty("regions", "");
-               if (!var6.isBlank()) {
-                  for (String var10 : var6.split(";")) {
-                     ChunkyRoadAwareCoordinator.Region var11 = parseRegion(var10);
-                     if (var11 != null) {
-                        var5.addLast(var11);
-                     }
-                  }
-               }
-
-               ChunkyRoadAwareCoordinator.Plan var16 = new ChunkyRoadAwareCoordinator.Plan(
-                  var3.getProperty("worldId", "minecraft:overworld"),
-                  Double.parseDouble(var3.getProperty("centerX", "0")),
-                  Double.parseDouble(var3.getProperty("centerZ", "0")),
-                  Integer.parseInt(var3.getProperty("radiusChunks", "1")),
-                  var3.getProperty("phase", "manual"),
-                  Integer.parseInt(var3.getProperty("workingCount", "0")),
-                  var3.getProperty("shape", "circle"),
-                  var3.getProperty("pattern", "region"),
-                  var0,
-                  var2,
-                  var1,
-                  var5
-               );
-               var16.completed = Integer.parseInt(var3.getProperty("completed", "0"));
-               var16.wholeTaskDispatched = Boolean.parseBoolean(var3.getProperty("wholeTaskDispatched", "false"));
-               var17 = var16.regions.isEmpty() ? null : var16;
-            }
-
-            return var17;
-         } catch (Exception var14) {
-            log("Could not restore Chunky RoadWeaver queue; discarding stale state: " + var14);
-            deletePlan(var2);
+   private static Plan loadPlan(Object server, Object level, Path path) throws IOException {
+      Properties stored = new Properties();
+      try {
+         try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+            stored.load(reader);
+         }
+         if (!"whole-selection".equals(stored.getProperty("dispatchMode"))) {
+            log("Discarding legacy region-by-region Chunky queue; submit the selection again for whole-selection mode.");
+            deletePlan(path);
             return null;
          }
-      } else {
+         Deque<Region> regions = new ArrayDeque<>();
+         for (String value : stored.getProperty("regions", "").split(";")) {
+            Region region = parseRegion(value);
+            if (region != null) regions.addLast(region);
+         }
+         if (regions.isEmpty()) return null;
+         Plan restored = new Plan(
+            stored.getProperty("worldId", "minecraft:overworld"),
+            Double.parseDouble(stored.getProperty("centerX", "0")),
+            Double.parseDouble(stored.getProperty("centerZ", "0")),
+            Integer.parseInt(stored.getProperty("radiusChunks", "1")),
+            stored.getProperty("phase", "manual"),
+            Integer.parseInt(stored.getProperty("workingCount", "0")),
+            stored.getProperty("shape", "circle"),
+            stored.getProperty("pattern", "region"),
+            server, path, level, regions
+         );
+         restored.completed = Integer.parseInt(stored.getProperty("completed", "0"));
+         restored.wholeTaskDispatched = Boolean.parseBoolean(stored.getProperty("wholeTaskDispatched", "false"));
+         return restored;
+      } catch (NoSuchFileException absent) {
+         return null;
+      } catch (IllegalArgumentException malformed) {
+         log("Could not restore Chunky RoadWeaver queue; discarding stale state: " + malformed);
+         deletePlan(path);
          return null;
       }
    }

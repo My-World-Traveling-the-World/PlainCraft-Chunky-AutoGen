@@ -63,12 +63,17 @@ public final class PlainCraftChunkyAutoGen implements ModInitializer {
       this.config = PlainCraftChunkyAutoGen.Config.load();
       this.nextRunTick = secondsToTicks((long)this.config.startupDelaySeconds);
       ServerLifecycleEvents.SERVER_STARTED.register((ServerStarted)var1 -> {
+         ChunkyRoadAwareCoordinator.onServerStarted(var1);
          this.ticksSinceStart = 0L;
          this.nextRunTick = secondsToTicks((long)this.config.startupDelaySeconds);
          this.lastTask = null;
          this.startupTaskPending = true;
          this.lastTeleportTaskTick = -1000000000L;
          this.playerPositions.clear();
+      });
+      ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+         ChunkyRoadAwareCoordinator.onServerStopping(server);
+         StartupCompletionCoordinator.onServerStopping(server);
       });
       CommandRegistrationCallback.EVENT
          .register(
@@ -234,6 +239,7 @@ public final class PlainCraftChunkyAutoGen implements ModInitializer {
    }
 
    private int cancelManualTask(CommandSourceStack var1) {
+      ChunkyRoadAwareCoordinator.cancelPending(var1.getServer());
       execute(var1.getServer(), var1.getLevel(), "chunky cancel");
       execute(var1.getServer(), var1.getLevel(), "chunky confirm");
       currentStatus = PlainCraftChunkyAutoGen.Status.idle("已请求取消 Chunky 任务");
