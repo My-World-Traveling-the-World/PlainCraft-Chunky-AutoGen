@@ -1,11 +1,13 @@
 package local.plaincraftchunkyautogen;
 
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** 按本轮区块回交顺序重放。使用虚拟时钟测试超时，不在测试线程睡眠。 */
 public final class IngestAdmissionCheck {
-    public static void main(String[] args) {
+    public static void main(String[] args) throws InterruptedException {
         // 实测配置下，空队列也要给在途区块记账。消费恢复后可扩大窗口，高水位收回提前额度。
         window(true, 0, 14, 0);
         window(false, 0, 15, 0);
@@ -43,7 +45,42 @@ public final class IngestAdmissionCheck {
         VoxyChunkyBackpressure.currentBacklog();
         check(false, 0, 39);
         VoxyChunkyBackpressure.onIngestShutdown(newOwner);
+        checkTicketRelease();
         System.out.println("PASS Chunky producer admission: pressure, drain, probe, replacement, shutdown");
+    }
+
+    private static void checkTicketRelease() throws InterruptedException {
+        var server = new LinkedBlockingQueue<Runnable>();
+        var releases = new AtomicInteger();
+        var cause = new AtomicReference<Throwable>();
+        var complete = VoxyChunkReleaseGate.afterIngest((result, failure) -> {
+            releases.incrementAndGet();
+            cause.set(failure);
+        }, server::add);
+        complete.accept(null, null);
+        if (releases.get() != 1 || !server.isEmpty()) throw new AssertionError("无积压时直接释放一次");
+
+        // 用真实调度器的提交和完成事件推进水位，模拟后一块先于前一块释放的请求到来。
+        var owner = new Object();
+        var service = new Object() {
+            public void execute() {}
+            public int numJobs() { return 0; }
+        };
+        VoxyIngestBatchScheduler.submit(owner, service);
+        var error = new IllegalStateException("区块加载失败");
+        complete.accept(null, error);
+        if (releases.get() != 2 || cause.get() != error) throw new AssertionError("失败时应直接传回原异常");
+        complete.accept(null, null);
+        if (releases.get() != 2 || !server.isEmpty()) throw new AssertionError("仍有摄取任务时提前释放");
+
+        VoxyIngestBatchScheduler.submit(owner, service);
+        VoxyIngestBatchScheduler.processFinished(owner, () -> {});
+        Runnable callback = server.poll(2, TimeUnit.SECONDS);
+        if (callback == null || releases.get() != 2) throw new AssertionError("首批完成后应交给服务器执行");
+        callback.run();
+        VoxyIngestBatchScheduler.processFinished(owner, () -> {});
+        if (releases.get() != 3 || cause.get() != null || !server.isEmpty()) throw new AssertionError("区块票重复释放");
+        System.out.println("PASS Chunky ticket release: immediate, failed, deferred, original executor, once");
     }
 
     private static void window(boolean expected, int backlog, int inFlight, int drain) {

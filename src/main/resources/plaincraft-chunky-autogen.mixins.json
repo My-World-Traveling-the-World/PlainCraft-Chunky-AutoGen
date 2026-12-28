@@ -5,7 +5,6 @@
   "mixins": [
     "GenerationTaskMixin",
     "VoxyIngestBackpressureMixin",
-    "VoxyNewChunkMarkerMixin",
     "VoxyEmptySectionMixin",
     "MinecraftServerTickMixin",
     "VoxySaveBackpressureMixin",
@@ -47,6 +46,7 @@
     "ChunkyRoadAwareScheduleMixin",
     "C2MEOpenCLBatchPolicyMixin",
     "C2MEOpenCLBlockBufferMixin",
+    "C2MEOpenCLAreaDataMixin",
     "NbtIoFastCompressionMixin",
     "ChunkyRegionCacheIndexMixin",
     "ChunkyRegionCacheWorldMixin",

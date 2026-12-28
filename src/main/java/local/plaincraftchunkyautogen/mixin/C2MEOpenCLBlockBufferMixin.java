@@ -1,6 +1,5 @@
 package local.plaincraftchunkyautogen.mixin;
 
-import java.nio.ByteBuffer;
 import java.util.concurrent.CompletableFuture;
 import local.plaincraftchunkyautogen.PipelineTelemetry;
 import org.spongepowered.asm.mixin.Mixin;
@@ -17,26 +16,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
    remap = false
 )
 public abstract class C2MEOpenCLBlockBufferMixin {
-   @Inject(
-      method = {"lambda$execute$1"},
-      at = {@At("HEAD")},
-      remap = false,
-      require = 0
-   )
-   private void plaincraft$beginCpuPrepare(CallbackInfoReturnable<ByteBuffer> var1) {
-      PipelineTelemetry.beginOpenCLPrepare();
-   }
-
-   @Inject(
-      method = {"lambda$execute$1"},
-      at = {@At("RETURN")},
-      remap = false,
-      require = 0
-   )
-   private void plaincraft$finishCpuPrepare(CallbackInfoReturnable<ByteBuffer> var1) {
-      PipelineTelemetry.finishOpenCLPrepare();
-   }
-
    @Inject(
       method = {"execute0"},
       at = {@At("HEAD")},

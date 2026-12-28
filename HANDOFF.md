@@ -1,5 +1,14 @@
 # Chunky AutoGen 开发交接
 
+## 2026-12-28　同类回调编号排查
+
+已在本地构建 `3ba68224b5a9d7d64b9f8593bae74553be4e84554a58018a1850f8235c570624`。10:10 部署记录属于下方启动修复包。
+
+- `GenerationTask.run` 在 `thenCompose` 和 `whenComplete` 注册回调时接入新区块标记、提交计时和额度归还。上游进度回调抛异常时也执行收尾。
+- `FabricWorld.getChunkAtAsync` 保留上游释放区块票的回调和服务器执行器。加载失败或摄取队列已追平时直接调用。存在积压时共用一次轮询，等到提交时记录的水位或 3 秒超时，再送回服务器线程调用一次。旧实现还会额外反射移除同一张票。
+- C2ME 的 CPU 准备计时取 `CLDataUtil.worldgen_data_root$createForArea` 的起止点。当前覆盖数据组装过程。
+- `check` 与 `build` 完整重跑通过。临时上游副本改号后，10:10 版的标记和释放注入均报 `InvalidInjectionException`，进程仍返回 0。新包在原版、改号版分别做了 Knot 转换、正常和异常完成回调、命令注册测试。记录见 `build/verify-callback.log` 和 `build/command-knot/callback-*.log`。进档后的实际积压与释放节奏待实测。
+
 ## 2026-12-28　Q26 启动崩溃修复
 
 10:05:49 客户端在 `main` 入口加载时退出。新增停服回调后，编译器将命令注册方法从 `lambda$onInitialize$6` 排到 `$7`，`ChunkyOperatorCommandPermissionMixin` 仍指向 `$6`，触发 `InjectionError (0/6)`。已删除这个重定向，注册 `/plaincraftchunky` 时直接对根节点要求权限等级 2。五个子命令共用该限制。

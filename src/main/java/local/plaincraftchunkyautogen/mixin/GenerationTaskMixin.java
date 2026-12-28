@@ -1,7 +1,11 @@
 package local.plaincraftchunkyautogen.mixin;
 
+import com.llamalad7.mixinextras.sugar.Local;
 import java.util.Map;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Semaphore;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
 import local.plaincraftchunkyautogen.AdaptiveChunkController;
 import local.plaincraftchunkyautogen.BenchmarkMetadata;
 import local.plaincraftchunkyautogen.BiomeOptimizerTelemetryBridge;
@@ -17,31 +21,40 @@ import local.plaincraftchunkyautogen.StartupCompletionCoordinator;
 import local.plaincraftchunkyautogen.TreePlacerTelemetry;
 import local.plaincraftchunkyautogen.VoxyChunkyBackpressure;
 import local.plaincraftchunkyautogen.VoxyInitialDrain;
+import local.plaincraftchunkyautogen.VoxyNewChunkIngestTracker;
 import local.plaincraftchunkyautogen.VoxySaveBackpressure;
+import org.popcraft.chunky.util.ChunkCoordinate;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.At.Shift;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(
    targets = {"org.popcraft.chunky.GenerationTask"},
    remap = false
 )
 public abstract class GenerationTaskMixin {
-   @Inject(
-      method = {"lambda$run$0(Lorg/popcraft/chunky/util/ChunkCoordinate;Ljava/lang/Boolean;)Ljava/util/concurrent/CompletionStage;"},
-      at = {@At("HEAD")},
-      remap = false,
-      require = 0
+   // 在状态查询完成后标记新区块，避免把命中旧地形的区块也交给空节过滤。
+   @ModifyArg(
+      method = "run()V",
+      at = @At(value = "INVOKE", target = "Ljava/util/concurrent/CompletableFuture;thenCompose(Ljava/util/function/Function;)Ljava/util/concurrent/CompletableFuture;"),
+      index = 0,
+      require = 1
    )
-   private void plaincraft$observeSubmittedChunk(@Coerce Object var1, Boolean var2, CallbackInfoReturnable<Object> var3) {
-      HugeTreeRegionPrewarmer.observeChunkySubmission(var1);
-      PipelineTelemetry.beginChunkFuture(var1, Boolean.TRUE.equals(var2));
+   private Function<Boolean, CompletionStage<Void>> plaincraft$observeSubmittedChunk(
+      Function<Boolean, CompletionStage<Void>> submit, @Local ChunkCoordinate chunk
+   ) {
+      return generated -> {
+         if (Boolean.FALSE.equals(generated)) {
+            VoxyNewChunkIngestTracker.markNewChunk(chunk.x(), chunk.z());
+         }
+         HugeTreeRegionPrewarmer.observeChunkySubmission(chunk);
+         PipelineTelemetry.beginChunkFuture(chunk, Boolean.TRUE.equals(generated));
+         return submit.apply(generated);
+      };
    }
 
    @Inject(
@@ -115,16 +128,25 @@ public abstract class GenerationTaskMixin {
       }
    }
 
-   @Inject(
-      method = {"lambda$run$1(Ljava/util/concurrent/Semaphore;Lorg/popcraft/chunky/util/ChunkCoordinate;Ljava/lang/Void;Ljava/lang/Throwable;)V"},
-      at = {@At("RETURN")},
-      remap = false,
-      require = 0
+   // 上游进度回调抛错时也要归还本次任务的在途额度。
+   @ModifyArg(
+      method = "run()V",
+      at = @At(value = "INVOKE", target = "Ljava/util/concurrent/CompletableFuture;whenComplete(Ljava/util/function/BiConsumer;)Ljava/util/concurrent/CompletableFuture;"),
+      index = 0,
+      require = 1
    )
-   private void plaincraft$chunkCallbackFinished(Semaphore var1, @Coerce Object var2, Void var3, Throwable var4, CallbackInfo var5) {
-      PipelineTelemetry.finishChunkFuture(var2);
-      ChunkyTaskDrain.onChunkCallbackFinished(this);
-      AdaptiveChunkController.releasePermit();
+   private BiConsumer<Void, Throwable> plaincraft$chunkCallbackFinished(
+      BiConsumer<Void, Throwable> finish, @Local ChunkCoordinate chunk
+   ) {
+      return (result, failure) -> {
+         try {
+            finish.accept(result, failure);
+         } finally {
+            ChunkyTaskDrain.onChunkCallbackFinished(this);
+            AdaptiveChunkController.releasePermit();
+            PipelineTelemetry.finishChunkFuture(chunk);
+         }
+      };
    }
 
    @Inject(
