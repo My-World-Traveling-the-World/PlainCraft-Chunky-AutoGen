@@ -12,6 +12,7 @@ import local.plaincraftchunkyautogen.BiomeOptimizerTelemetryBridge;
 import local.plaincraftchunkyautogen.ChunkyConcurrencyBudget;
 import local.plaincraftchunkyautogen.ChunkyRoadAwareCoordinator;
 import local.plaincraftchunkyautogen.ChunkyTaskDrain;
+import local.plaincraftchunkyautogen.WallChunkyTask;
 import local.plaincraftchunkyautogen.HugeTreeRegionCoordinator;
 import local.plaincraftchunkyautogen.HugeTreeRegionPrewarmer;
 import local.plaincraftchunkyautogen.MixinSelfAudit;
@@ -37,6 +38,16 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
    remap = false
 )
 public abstract class GenerationTaskMixin {
+   // 长城补区只生成缺块。沿用原生状态检查和进度回调，不改全局强制加载设置。
+   @com.llamalad7.mixinextras.injector.ModifyExpressionValue(
+      method = "run()V",
+      at = @At(value = "INVOKE", target = "Lorg/popcraft/chunky/platform/Config;isForceLoadExistingChunks()Z"),
+      require = 1
+   )
+   private boolean plaincraft$skipGeneratedWallChunks(boolean force) {
+      return force && !WallChunkyTask.isWall(this);
+   }
+
    // 在状态查询完成后标记新区块，避免把命中旧地形的区块也交给空节过滤。
    @ModifyArg(
       method = "run()V",

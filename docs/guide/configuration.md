@@ -71,8 +71,13 @@
 
 ### 命令列表
 
+长城选区来自本次主世界已发布的墙段和楼体，按群系外扩后取区块并集。无限墙只处理执行时已发布的部分。现有任务结束后再启动长城选区。区块检查包含跳过的已完整区块，实际生成数可能更少。长城命令会启用逐块已生成检查，普通选择仍读取 Chunky 的 `forceLoadExistingChunks`。每个存档复用一个 `plaincraft-wall-*.csv`，停服恢复时需要这张坐标表。
+
 | 命令 | 权限 | 说明 |
 | --- | --- | --- |
+| `/greatwall chunky` | 2 | 取长城群系选区，预检实际命中的道路区域后交给 Chunky |
+| `/greatwall chunky status` | 2 | 显示预检区域或已检查区块数 |
+| `/greatwall chunky cancel` | 2 | 取消当前长城选区，保留已生成的地形 |
 | `/plaincraftchunky start <radiusChunks> <workingCount>` | 权限等级 2 的玩家 | 以玩家当前位置为中心立即启动 Chunky 任务（半径 `1..8192`，工作数 `0..2048`） |
 | `/plaincraftchunky cancel` | 权限等级 2 | 执行 `chunky cancel` 与 `chunky confirm` 并重置状态 |
 | `/plaincraftchunky enable` / `disable` | 权限等级 2 | 动态开启/关闭自动预生成调度 |

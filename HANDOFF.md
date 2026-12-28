@@ -1,5 +1,13 @@
 # Chunky AutoGen 开发交接
 
+## 2026-12-28　长城群系预生成
+
+13:01:17 原位部署 `plaincraft-chunky-autogen-0.7.47-chunky-runtime.jar`，653,880 字节，SHA-256 `0940c2357e4493629103ca1ef57b113804cdee3b69a28b462b4a6ea925a2391b`。三包替换前后共 524 个文件，其余 521 个摘要完全一致。工作区 `_audit/R7R10客户端实测-20261228-1054/deployment-130113` 有回执和三个原包。
+
+- [x] 仅在长城已安装时注册 `/greatwall chunky`、`status`、`cancel`。读取主世界已发布的群系区块，按实际命中的区域经由原有就绪队列预检。复用 Chunky 的 CSV 迭代和游标，长城任务单独检查已生成区块。
+- [x] `check build` 通过，覆盖权限 0–4、负坐标、队列停服重开和取消。实装 Chunky 1.4.23 离线读取原档 13,057 个坐标逐个相同，游标 42 存取成功。部署包的原版和回调改号版均通过 7 个注入点核对，见 `build/verification-wall-deployed-knot.log`。
+- [ ] 主世界实测核对已完整区块跳过量与实际吞吐，复查 Voxy 积压及 VSS 区域文件等待。原档 5,825 块完整、7,232 块待补，只代表执行前的历史基线。隔离服暂停。
+
 ## 2026-12-28　同类回调编号排查
 
 10:46:04 已将 `bc8424b` 构建的 `plaincraft-chunky-autogen-0.7.47-chunky-runtime.jar` 原位部署到 WAYFARING，替换 10:10 的启动修复包。回读 645,952 字节，SHA-256 `3ba68224b5a9d7d64b9f8593bae74553be4e84554a58018a1850f8235c570624`。客户端内该模组 ID 只出现一次。本批共替换 3 个启用包，另外 521 个文件逐一核对一致。原包和核对清单位于工作区 `_audit/mixin-targets-20261228/deployment/`。

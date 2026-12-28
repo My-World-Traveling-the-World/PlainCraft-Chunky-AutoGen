@@ -76,7 +76,12 @@ public final class PlainCraftChunkyAutoGen implements ModInitializer {
          ChunkyRoadAwareCoordinator.onServerStopping(server);
          StartupCompletionCoordinator.onServerStopping(server);
       });
-      CommandRegistrationCallback.EVENT.register((dispatcher, context, selection) -> registerManualCommands(dispatcher));
+      CommandRegistrationCallback.EVENT.register((dispatcher, context, selection) -> {
+         registerManualCommands(dispatcher);
+         if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("plaincraft_great_wall")) {
+            WallChunkyTask.register(dispatcher);
+         }
+      });
       ServerTickEvents.END_SERVER_TICK.register(this::onEndServerTick);
       System.out
          .println(

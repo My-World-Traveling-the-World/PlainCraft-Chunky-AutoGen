@@ -60,6 +60,7 @@
 
 ## 常用命令与快捷键
 
+- **长城群系**。配套长城模组发布路线后，在主世界用 `/greatwall chunky` 沿墙预生成，用 `/greatwall chunky status` 看进度，用 `/greatwall chunky cancel` 取消。需要权限等级 2。
 - **客户端快捷键**：按 `P`（`key.plaincraft-chunky-autogen.open_manual_screen`，分类 `key.categories.plaincraft`）打开手动预生成控制界面。
 - **预生成控制命令**（权限等级 2）
   - `/plaincraftchunky start <radiusChunks> <workingCount>`（需由玩家执行）

@@ -90,10 +90,30 @@ public final class SelectionSessionCheck {
         onTaskFinished(resumed, 0);
         check(!exclusive && Files.notExists(pathB), "恢复后未完成交接");
         checkReselection(nextB);
+        checkWall(nextB);
         onServerStopping(nextB);
         Files.delete(a.save);
         Files.delete(b.save);
         System.out.println("PASS Chunky queue session: idle, reselect, switch, late events, restore, cancel");
+    }
+
+    private static void checkWall(MinecraftServer server) throws Exception {
+        state = ReadinessState.IN_PROGRESS;
+        Path path = server.save.resolve(QUEUE);
+        long[] chunks = {-1L, -2L, 96L};
+        queueWall(server, server.level, chunks);
+        onServerTick(server);
+        check(preflight && !exclusive, "长城选区跳过道路预检");
+        check(Files.readString(path).contains("regions=-1,-1;3,0"), "外接矩形或负坐标产生多余区域");
+        onServerStopping(server);
+        onServerStarted(server);
+        state = ReadinessState.READY;
+        onServerTick(server);
+        check(exclusive && wallStatus(server, false).contains("2/3"), "长城选区重开后未恢复");
+        check(WallChunkyTask.started == 1, "长城选区重复派发");
+        wallStatus(server, true);
+        check(WallChunkyTask.stopped && !exclusive && !hasPendingQueue(server), "长城任务未独立取消");
+        ChunkyProvider.clear();
     }
 
     private static void checkReselection(MinecraftServer server) {
@@ -127,6 +147,20 @@ public final class SelectionSessionCheck {
     private static void check(boolean result, String message) {
         if (!result) throw new AssertionError(message);
     }
+}
+
+final class WallChunkyTask {
+    static int started;
+    static boolean stopped;
+    static String write(Path path, long[] chunks) { return "plaincraft-wall-00000000-0000-0000-0000-000000000001"; }
+    static Object start(String name, double x, double z, int radius, int count) {
+        if (count != 3) throw new AssertionError("恢复后区块数量改变");
+        started++;
+        return ChunkyProvider.register("minecraft:overworld", false);
+    }
+    static boolean matches(Object task, String name) { return true; }
+    static long checked(Object task) { return 2; }
+    static void stop(Object task) { stopped = true; }
 }
 
 final class PlainCraftChunkyAutoGen {
