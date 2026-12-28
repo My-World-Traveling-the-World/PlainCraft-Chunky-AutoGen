@@ -16,6 +16,14 @@ public final class IngestAdmissionCheck {
         window(false, 800, 10, 2048);
         window(true, 800, 8, 0);
         window(false, 1900, 1, 2048);
+        window(false, 0, 20, VoxyChunkyBackpressure.drainCredit(0, 640, 0, 2048));
+        window(true, 0, 20, VoxyChunkyBackpressure.drainCredit(640, 640, 0, 2048));
+        window(false, 0, 20, VoxyChunkyBackpressure.drainCredit(640, 640, 110_000_000L, 2048));
+        window(false, 0, 15, VoxyChunkyBackpressure.drainCredit(640, 640, 251_000_000L, 2048));
+        window(false, 0, 15, VoxyChunkyBackpressure.drainCredit(640, 0, 0, 2048));
+        if (VoxyChunkyBackpressure.drainCredit(2000, 2000, 0, 2048) != 2048) {
+            throw new AssertionError("连续回交不能突破单窗口额外额度");
+        }
         if (!VoxyChunkyBackpressure.fitsWindow(0, 0, 128, 512, 2, 64, 0)) {
             throw new AssertionError("空队列至少能投递一个区块");
         }

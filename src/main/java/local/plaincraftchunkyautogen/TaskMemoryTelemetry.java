@@ -38,6 +38,7 @@ public final class TaskMemoryTelemetry {
          if (var2 == 0L || var0 - var2 >= 60000000000L) {
             if (LAST_PERIODIC_NANOS.compareAndSet(var2, var0)) {
                log("during-chunky", TaskMemoryTelemetry.Snapshot.capture(), taskStart);
+               AdaptiveChunkController.logAdmissionWaits();
                maybeRequestHeapDumpOnCriticalHeap();
             }
          }

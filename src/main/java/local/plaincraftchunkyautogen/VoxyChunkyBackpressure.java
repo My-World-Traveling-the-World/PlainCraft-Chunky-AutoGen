@@ -19,6 +19,7 @@ public final class VoxyChunkyBackpressure {
    private static long suspendedSince;
    private static long previousCompleted;
    private static int consumedPerTick;
+   private static int previousRate;
    private static volatile IntSupplier backlogSupplier;
    private static volatile int currentBacklog;
    private static volatile int previousBacklog;
@@ -140,6 +141,7 @@ public final class VoxyChunkyBackpressure {
       previousBacklog = 0;
       previousBacklogNanos = 0L;
       consumedPerTick = 0;
+      previousRate = 0;
       backlogSlopePerSecond = 0.0;
       suspendedSince = 0L;
    }
@@ -153,10 +155,8 @@ public final class VoxyChunkyBackpressure {
       boolean full = backlog > 0 && (backlog >= settings.highWatermarkSections || room < unit);
       if (!full && (suspendedSince == 0L || backlog <= settings.resumeWatermarkSections)) {
          suspendedSince = 0L;
-         // 计入全部在途区块。只有低水位且采样新鲜，才按最近一刻的实际消化量提前释放额度。
-         // 在途占满时等下一个区块归还即可，无需等队列降到恢复水位。
-         long age = now - previousBacklogNanos;
-         int drain = age >= 0L && age <= BACKLOG_TREND_MAX_AGE_NANOS ? consumedPerTick : 0;
+         int drain = drainCredit(previousRate, consumedPerTick, now - previousBacklogNanos,
+            settings.sectionCreditLimit);
          return fitsWindow(backlog, inFlight, room, unit, settings.ingestParallelism,
             settings.resumeWatermarkSections, drain);
       }
@@ -171,6 +171,13 @@ public final class VoxyChunkyBackpressure {
          return true;
       }
       return false;
+   }
+
+   /** 连续两次有实际回交时，按两次较低值多预支一刻。停滞、读数过期立即撤回额外额度。 */
+   static int drainCredit(int previous, int current, long age, int limit) {
+      if (age < 0 || age > BACKLOG_TREND_MAX_AGE_NANOS || current <= 0) return 0;
+      int extra = age <= 2 * BACKLOG_SAMPLE_INTERVAL_NANOS ? Math.min(previous, current) : 0;
+      return (int) Math.min(limit, (long) current + extra);
    }
 
    static boolean fitsWindow(int backlog, int inFlight, long room, int unit, int parallelism, int resume, int drain) {
@@ -257,7 +264,8 @@ public final class VoxyChunkyBackpressure {
       if (sample.sampleNanos != previousBacklogNanos) {
          long interval = now - previousBacklogNanos;
          long completed = VoxyIngestBatchScheduler.completedWatermark();
-         consumedPerTick = previousBacklogNanos == 0L || interval > BACKLOG_TREND_MAX_AGE_NANOS ? 0
+         previousRate = consumedPerTick;
+         consumedPerTick = previousBacklogNanos == 0L || interval <= 0 || interval > BACKLOG_TREND_MAX_AGE_NANOS ? 0
             : (int) Math.min(SETTINGS.sectionCreditLimit, (completed - previousCompleted) * BACKLOG_SAMPLE_INTERVAL_NANOS / interval);
          previousCompleted = completed;
       }
