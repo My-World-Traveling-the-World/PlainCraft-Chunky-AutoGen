@@ -15,6 +15,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Deque;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
@@ -81,20 +82,17 @@ public final class ChunkyRoadAwareCoordinator {
          synchronized (LOCK) {
             if (var1 != currentServer) return true;
             if (plan != null && plan.isWall()) return true;
-            if (plan != null && (cancelRequested || !sameSelection(plan, var3, var4, var6, var9, var8))) {
+            if (plan != null) {
+               if (!cancelRequested && sameSelection(plan, var3, var4, var6, var9, var8)) return true;
                cancelLocked(var1, var2);
             }
 
-            if (plan == null) {
-               plan = ChunkyRoadAwareCoordinator.Plan.create(var1, var2, var3, var4, var6, var9, var8, var10);
-               restorePending = false;
-               cancelRequested = false;
-               savePlan(plan);
-               requestRegions(var2, plan);
-               log("Chunky selection queued behind RoadWeaver readiness: " + plan.regions.size() + " regions.");
-            }
-
-            if (activeChunkyTask == null) setRoadWeaverPreflight(true);
+            plan = Plan.create(var1, var2, var3, var4, var6, var9, var8, var10);
+            restorePending = false;
+            cancelRequested = false;
+            savePlan(plan);
+            log("Chunky selection queued behind RoadWeaver readiness: " + plan.regions.size() + " regions.");
+            setRoadWeaverPreflight(true);
             startWholeSelectionWhenReadyLocked(var1, var2);
             return true;
          }
@@ -113,7 +111,7 @@ public final class ChunkyRoadAwareCoordinator {
          if (path == null) throw new IOException("无法读取存档目录。");
          int minX = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
          int maxX = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
-         var regions = new java.util.LinkedHashSet<Region>();
+         var regions = new LinkedHashSet<Region>();
          for (long key : chunks) {
             int x = (int) key;
             int z = (int) (key >> 32);
@@ -131,7 +129,7 @@ public final class ChunkyRoadAwareCoordinator {
          cancelRequested = false;
          savePlan(plan);
          setRoadWeaverPreflight(true);
-         requestRegions(level, plan);
+         if (level instanceof ServerLevel world) plan.checkReadiness(world);
          return "长城选区共 " + chunks.length + " 个区块，正在预检 " + regions.size() + " 个区域，完整区块将跳过。";
       }
    }
@@ -156,7 +154,7 @@ public final class ChunkyRoadAwareCoordinator {
             if (restorePending) restorePlanLocked(server);
             if (plan == null || cancelRequested) return;
             if (activeChunkyTask == null) startWholeSelectionWhenReadyLocked(server, plan.level);
-            logProgressIfDue(plan.level);
+            if (plan != null) logProgressIfDue(plan.level);
          }
       } catch (Throwable var7) {
          long var2 = System.currentTimeMillis();
@@ -185,7 +183,6 @@ public final class ChunkyRoadAwareCoordinator {
          plan.wholeTaskDispatched = false;
          setRoadWeaverExclusive(false);
          setRoadWeaverPreflight(true);
-         requestRegions(level, plan);
       } else {
          confirmTaskLocked(task);
       }
@@ -292,24 +289,12 @@ public final class ChunkyRoadAwareCoordinator {
 
             if (var2 >= nextStartAttemptMillis) {
                if (!(var1 instanceof ServerLevel level)) return;
-               int waiting = 0;
-               int unavailable = 0;
-               for (Region region : plan.regions) {
-                  ReadinessState state = PlanningReadinessApi.regionState(level, region.x, region.z);
-                  // 队列满时未认领的区域需要重新请求。查询异常也再向提供方确认一次。
-                  if (state == ReadinessState.NOT_STARTED || state == ReadinessState.UNKNOWN) {
-                     state = PlanningReadinessApi.requestRegion(level, region.x, region.z);
-                  }
-                  if (state == ReadinessState.UNKNOWN) unavailable++;
-                  else if (!state.canStart()) waiting++;
-               }
-               plan.waiting = waiting;
-               plan.unavailable = unavailable;
-               if (waiting > 0) {
-                  showPreflightActionBar(var0, plan.regions.size() - waiting - unavailable, plan.regions.size());
+               plan.checkReadiness(level);
+               if (plan.waiting > 0) {
+                  showPreflightActionBar(var0, plan.regions.size() - plan.pending.size(), plan.regions.size());
                } else {
-                  if (unavailable > 0) {
-                     log("RoadWeaver readiness unavailable for " + unavailable
+                  if (plan.unavailable > 0) {
+                     log("RoadWeaver readiness unavailable for " + plan.unavailable
                            + " regions after recheck. Continuing without marking them ready.");
                   }
                   if (plan.isWall()) {
@@ -365,18 +350,6 @@ public final class ChunkyRoadAwareCoordinator {
    private static void markAllRegionsDispatchedLocked(Object var0, ChunkyRoadAwareCoordinator.Plan var1) {
       for (ChunkyRoadAwareCoordinator.Region var3 : var1.regions) {
          markReadinessRegionDispatched(var0, var3.x, var3.z);
-      }
-   }
-
-   private static void requestRegions(Object var0, ChunkyRoadAwareCoordinator.Plan var1) {
-      for (ChunkyRoadAwareCoordinator.Region var3 : var1.regions) {
-         requestReadinessRegion(var0, var3.x, var3.z);
-      }
-   }
-
-   private static void requestReadinessRegion(Object var0, int var1, int var2) {
-      if (var0 instanceof ServerLevel var3) {
-         PlanningReadinessApi.requestRegion(var3, var1, var2);
       }
    }
 
@@ -575,10 +548,10 @@ public final class ChunkyRoadAwareCoordinator {
             deletePlan(path);
             return null;
          }
-         Deque<Region> regions = new ArrayDeque<>();
+         var regions = new LinkedHashSet<Region>();
          for (String value : stored.getProperty("regions", "").split(";")) {
             Region region = parseRegion(value);
-            if (region != null) regions.addLast(region);
+            if (region != null) regions.add(region);
          }
          if (regions.isEmpty()) return null;
          Plan restored = new Plan(
@@ -590,7 +563,7 @@ public final class ChunkyRoadAwareCoordinator {
             Integer.parseInt(stored.getProperty("workingCount", "0")),
             stored.getProperty("shape", "circle"),
             stored.getProperty("pattern", "region"),
-            server, path, level, regions
+            server, path, level, new ArrayDeque<>(regions)
          );
          restored.completed = Integer.parseInt(stored.getProperty("completed", "0"));
          if (restored.isWall()) {
@@ -676,6 +649,8 @@ public final class ChunkyRoadAwareCoordinator {
       private final Path statePath;
       private final Object level;
       private final Deque<ChunkyRoadAwareCoordinator.Region> regions;
+      private final Deque<Region> pending;
+      private boolean firstCheck = true;
       private int completed;
       private int wallChunks;
       private int waiting;
@@ -708,6 +683,27 @@ public final class ChunkyRoadAwareCoordinator {
          this.statePath = var12;
          this.level = var13;
          this.regions = var14;
+         this.pending = new ArrayDeque<>(regions);
+      }
+
+      // READY 已持久化，本次选区只复查尚未就绪的区域。完整清单仍用于停服恢复和派发登记。
+      private void checkReadiness(ServerLevel level) {
+         unavailable = 0;
+         pending.removeIf(region -> {
+            if (firstCheck) {
+               ReadinessState requested = PlanningReadinessApi.requestRegion(level, region.x, region.z);
+               if (requested != ReadinessState.UNKNOWN) return requested.canStart();
+            }
+            ReadinessState state = PlanningReadinessApi.regionState(level, region.x, region.z);
+            // NOT_STARTED 也可能是队列满时尚未认领的请求。查询异常时同样需要向提供方确认。
+            if (state == ReadinessState.NOT_STARTED || state == ReadinessState.UNKNOWN) {
+               state = PlanningReadinessApi.requestRegion(level, region.x, region.z);
+            }
+            if (state == ReadinessState.UNKNOWN) unavailable++;
+            return state.canStart();
+         });
+         firstCheck = false;
+         waiting = pending.size() - unavailable;
       }
 
       static ChunkyRoadAwareCoordinator.Plan create(Object var0, Object var1, String var2, double var3, double var5, int var7, String var8, int var9) {

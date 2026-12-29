@@ -1,5 +1,36 @@
 # Chunky AutoGen 开发交接
 
+## 2026-12-29　Q44 Voxy 切换服务后的摄取回压
+
+- [x] `checkIngest` 将旧服务推到 768 节高水位，再切到空闲服务。修复前新服务立即读到 `1.0` 的压力比。在旧服务读取积压的途中切换，旧读数返回并关停旧服务后，新服务仍读到 `767/768`。反例见 `build/verify-voxy-pressure-before.log`。
+- [x] `VoxyIngestProgress` 按服务保存积压读数和高压标记。Chunky 和 OpenCL 只取当前服务的压力，紧急排空线程按所属队列的在途数判断，切换后停止续取。上述两种回放中新服务的压力比均为 `0.0`。已用 `javap` 核对正式包的读取路径。
+- [x] JDK 21.0.5、Gradle 8.8 使用 WAYFARING 启用的编译依赖，`--offline --dependency-verification=strict --no-parallel --max-workers=2 build --rerun-tasks` 用时 37 秒，13 项执行通过。覆盖摄取、保存、选区预检与恢复、命令权限和访问加宽器校验。日志见 `build/verify-voxy-pressure.log`。
+- [x] 本地正式包 `build/libs/plaincraft-chunky-autogen-0.7.47-chunky-runtime.jar` 共 665,163 字节，SHA-256 `f656dafffb52e21072b6b2744046d6e0d09813d8b8a5fc53a796aea55f6d32ae`。
+
+## 2026-12-29　选区预检与恢复
+
+- [x] 同一选区重复提交时复用已有计划。预检只轮询待就绪区域，保留完整区域清单用于恢复和登记派发。队列满后重新申请，状态查询异常时再次向提供方确认。恢复旧队列时按首次出现顺序去重。长城任务启动失败后释放预检和独占状态。
+- [x] `checkSelection` 用同一组 6 个区域重复提交两次，5 个区域已就绪，1 个仍在规划。计入两次提交和后续 80 刻，首轮申请从 8 次降到 6 次，状态查询从 492 次降到 80 次。选区就绪后 6 个区域各登记一次。旧实现复现见 `build/selection-check/readiness-before.log`。
+- [x] JDK 21、Gradle 8.8 使用 WAYFARING 启用的编译依赖，`--offline --dependency-verification=strict --no-parallel --max-workers=2 build --rerun-tasks` 共 13 项执行通过，覆盖选区恢复与重试、Voxy 摄取和保存、命令权限及访问加宽器校验。回放使用临时存档和测试替身，详见 `build/verify-selection-readiness.log`。
+- [x] 本地正式包 `build/libs/plaincraft-chunky-autogen-0.7.47-chunky-runtime.jar` 共 665,107 字节，SHA-256 `08207f46b80c2d92622de4ef91045d2fda6ff79722be20205b587be3a1322e99`。
+
+## 2026-12-29　Q44 Voxy 分区计时、乱序回交和关服
+
+- [x] 摄取与保存原先每次外层回调结束都移除 `ArrayDeque<Long>`，下次开始又要分配队列、底层数组、装箱时间戳和线程表项。现在每条路径独立使用 `VoxyJobTimer`，每个工作线程复用一份仅含数字的计时栈，深层重入扩容后在最外层返回时释放大数组。回压仍按每次完成的实际耗时更新，缺开始回调时仍交还完成额度。
+- [x] JDK 21 固定堆 256 MiB，单线程各预热 10 万次，再分别调用生产调度器的摄取和保存起止回调各 100 万次，重复三轮。用 `ThreadMXBean.getCurrentThreadAllocatedBytes()` 统计线程分配量，两个路径的中位数均由 168,000,000 字节降至 0。单次回调耗时中位数分别从 138.0 降至 106.8 纳秒、133.6 降至 108.6 纳秒。测试仅覆盖计时和调度回调，未加载实际世界或执行 Voxy 工作负载。记录在本地 `build/ingest-check/TimeVoxyJobs.java` 和 `timings-before.log`、`timings-after.log`。
+- [x] JDK 21 使用启用的整合包编译输入，`--offline --dependency-verification=strict build --rerun-tasks` 成功。`checkIngest` 增加 32 层重入、线程隔离、摄取和保存交错、零耗时、缺开始回调检查，连同原有高水位、试投、任务切换、注销和区块票归还通过。`checkManualCommands`、`checkSelection`、`test` 与访问加宽器校验通过。详见 `build/verify-voxy-job-timing.log`。
+- [x] Voxy 0.2.15 摄取和保存原来只在 `processJob` 正常返回时退栈。现在异常退出也清掉本层计时并原样抛出。摄取仅在 `ConcurrentLinkedDeque.pop()` 成功后认领一项，后续失败单计 `failedAfterClaim`，只结清这一次在途额度和区块票等待。成功吞吐与耗时只采正常返回，批量续取失败独立结算。Voxy 内部已捕获并记录的保存错误仍查其自身日志。
+- [x] `checkIngest` 补空队列、已取出失败、区块票单次释放、批量重入和保存异常后计时检查。JDK 21 严格离线 `build --rerun-tasks` 13 项执行通过，见 `build/verify-voxy-exception.log`。JDK 25 仅初始化 Fabric 0.20.1 类加载器，取实装 Voxy `f84619b4…` 与本轮正式包实际转换，直接入口及批量调用入口各验证摄取和保存的出队前后异常，8 种情况均原样抛出、计时深度回到 0、成功数和耗时样本为 0。证据见本地 `build/voxy-check/probe.log`。单独复测上述起止回调，三轮每百万次分配中位数仍为 0 字节，见 `build/ingest-check/timings-final.log`。
+- [x] 实装 Voxy 的 `enqueueIngest` 两处和 `rawIngest0` 一处均先 `add` 后 `execute`，消费端 `pop`。`VoxyIngestProgress` 在同一服务的真实入队和领取处按 FIFO 编号，只存同时执行中的序号。每张票冻结服务与入队水位，先前任务仍在执行时，后续成功或失败都无法代其放行。3 秒超时保留。吞吐预支只读取当前服务的成功数。
+- [x] `Service.shutdown()` 返回已取消的许可数。服务结束时注销调度状态，将尚未领取的任务计入 `cancelled`，涵盖已入队还未发许可的情况。排空线程已取走的许可及正在执行的序号仍由原任务结算。实装包离线调用 `rawIngest0` 再关闭，7 项许可全部取消，在途 0、成功 0。原类加载探针目录复用。`checkIngest` 增加乱序回交、跨服务、延迟通知及取许可后关服，严格离线构建 13 项执行通过，见 `build/verify-voxy-fifo.log` 和 `build/voxy-check/probe.log`。
+- [x] 并发探针挂起先领取的 32 项，后续 10,000 项中一半失败，原区块票等到这 32 项返回后只释放一次。成功 5,032 项，在途 0。另测超时 3,004 毫秒。JDK 21 单线程各跑 3 轮、每轮 100 万项，原生双端队列及加计时和序号后的分配中位数均为 24 字节/项，包含队列节点。只计入队、出队和调度回调，未含游戏任务。见 `build/voxy-check/race.log`、`timing.log`。
+- [x] 每个摄取服务各自等待队首，所有服务共享一个检查线程。旧服务的票仍在等候时，新服务可先放票。每次轮询只检查队首并取出已就绪的连续票，保留原服务器执行器与 3 秒超时。
+- [x] 摄取和保存关闭时用 `finally` 注销调度状态，原始关闭异常继续向上传递。保存供应器按身份注销，迟到的读数、读取异常和旧服务关闭均不能覆盖新服务。已关闭的保存服务也无法通过迟到提交重新注册。
+- [x] JDK 21 严格离线 `build --rerun-tasks` 共 13 项执行通过。`checkIngest` 验证新票先于旧票放行、关闭连续抛错两次只取消一次、保存读数返回前切换服务及关闭后再次提交。并发探针复跑成功 5,032 项、在途 0、放票一次，超时样本 3,006 毫秒。见 `build/verify-voxy-lifecycle.log` 和 `build/voxy-check/race-lifecycle.log`。
+- [x] JDK 25 通过 Fabric 类加载器对实装 Voxy 0.2.15 与下列正式包执行离线探针。两个服务各跑 8 次正常关闭、8 次底层服务已停时关闭，每次结束调度状态数均为 0、积压供应器均为空，异常路径保留 `IllegalStateException: Service not live`。使用合成入队数据，保存侧取走许可并清空模拟队列后再关闭。见 `build/voxy-check/probe.log`。
+- [x] 本地正式包 `build/libs/plaincraft-chunky-autogen-0.7.47-chunky-runtime.jar` 共 664,803 字节，SHA-256 `77c7f1f8b8e8c729f368ccb22644e051228a192d4698c11514fb01562ed39007`。
+- [ ] 实测继续按河流 → 长城 → 道路串行预检，在同选区核对 Voxy 排空、实际区块吞吐和 GC 暂停。
+
 ## 2026-12-28　Q44 扩区吞吐
 
 - [x] 每分钟和任务结束记录实际提交数、当前及峰值在途数。按玩家交互、资源压力、并发上限、Voxy 积压、限速和提交竞争分别累计等待次数和线程毫秒。多线程等待可能重叠，整轮耗时单看墙钟。

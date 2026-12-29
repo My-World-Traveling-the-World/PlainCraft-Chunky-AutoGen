@@ -1,7 +1,6 @@
 package local.plaincraftchunkyautogen;
 
 import java.lang.reflect.Method;
-import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -28,9 +27,11 @@ public final class VoxyIngestBatchScheduler {
    private static final ScheduledExecutorService FLUSHER = Executors.newSingleThreadScheduledExecutor(new VoxyIngestBatchScheduler.DaemonFactory());
    private static final ExecutorService EMERGENCY_DRAINERS = Executors.newFixedThreadPool(3, new VoxyIngestBatchScheduler.EmergencyDaemonFactory());
    private static final ThreadLocal<Boolean> DRAINING = ThreadLocal.withInitial(() -> false);
-   private static final ThreadLocal<ArrayDeque<Long>> TIMINGS = ThreadLocal.withInitial(ArrayDeque::new);
+   private static final VoxyJobTimer TIMINGS = new VoxyJobTimer();
    private static final AtomicLong SUBMITTED = new AtomicLong();
    private static final AtomicLong COMPLETED = new AtomicLong();
+   private static final AtomicLong FAILED_AFTER_CLAIM = new AtomicLong();
+   private static final AtomicLong CANCELLED = new AtomicLong();
    private static final AtomicLong EMERGENCY_ACTIVATIONS = new AtomicLong();
    private static final AtomicLong NORMAL_EMERGENCY_ACTIVATIONS = new AtomicLong();
    private static final AtomicLong DRAIN_EMERGENCY_ACTIVATIONS = new AtomicLong();
@@ -44,10 +45,10 @@ public final class VoxyIngestBatchScheduler {
    private static final AtomicLong PROCESS_NANOS = new AtomicLong();
    private static final AtomicLong TASK_BASE_SUBMITTED = new AtomicLong();
    private static final AtomicLong TASK_BASE_COMPLETED = new AtomicLong();
-   private static final AtomicInteger OBSERVED_JOBS = new AtomicInteger();
+   private static final AtomicLong TASK_BASE_FAILED = new AtomicLong();
+   private static final AtomicLong TASK_BASE_CANCELLED = new AtomicLong();
    private static final AtomicInteger PEAK_JOBS = new AtomicInteger();
    private static final AtomicInteger PEAK_OUTSTANDING = new AtomicInteger();
-   private static final AtomicBoolean BURST_ACTIVE = new AtomicBoolean();
    private static volatile Method executeMethod;
    private static volatile Method stealMethod;
    private static volatile Method numJobsMethod;
@@ -59,20 +60,27 @@ public final class VoxyIngestBatchScheduler {
    private VoxyIngestBatchScheduler() {
    }
 
-   public static void submit(Object var0, Object var1) {
+   static void recordSubmission() {
       SUBMITTED.incrementAndGet();
-      VoxyIngestBatchScheduler.State var2 = state(var0, var1);
+   }
+
+   public static void submit(VoxyIngestProgress jobs, Object service) {
+      State state;
+      synchronized (STATES) {
+         if (jobs.closed()) return;
+         state = STATES.computeIfAbsent(jobs, key -> new State(jobs, service));
+      }
       if (!accelerated()) {
-         invokeExecute(var1, 1);
+         invokeExecute(service, 1);
       } else {
-         int var3 = var2.pending.incrementAndGet();
-         updatePressure(var2);
-         if (var3 >= batchSize(var1)) {
-            flush(var2);
-         } else if (var2.scheduled.compareAndSet(false, true)) {
+         int pending = state.pending.incrementAndGet();
+         updatePressure(state);
+         if (pending >= batchSize(service)) {
+            flush(state);
+         } else if (state.scheduled.compareAndSet(false, true)) {
             FLUSHER.schedule(() -> {
-               var2.scheduled.set(false);
-               flush(var2);
+               state.scheduled.set(false);
+               flush(state);
             }, 500L, TimeUnit.MICROSECONDS);
          }
       }
@@ -96,21 +104,72 @@ public final class VoxyIngestBatchScheduler {
       }
    }
 
-   public static void processStarted() {
-      TIMINGS.get().push(System.nanoTime());
+   public static void runShutdown(VoxyIngestProgress jobs, Runnable shutdown) {
+      try {
+         flushOwner(jobs);
+         shutdown.run();
+      } finally {
+         // 正常路径在取得 Service.shutdown 的许可数时已注销。抛错时也须解除强引用。
+         if (!jobs.closed()) detach(jobs);
+      }
    }
 
-   public static void processFinished(Object var0, Runnable var1) {
-      ArrayDeque var2 = TIMINGS.get();
-      if (!var2.isEmpty()) {
-         long var3 = System.nanoTime() - (Long)var2.pop();
-         PROCESS_CALLS.incrementAndGet();
-         PROCESS_NANOS.addAndGet(var3);
-         SystemPressureMonitor.recordVoxyIngestLatency(var3);
+   private static long detach(VoxyIngestProgress jobs) {
+      long cancelled = jobs.close();
+      CANCELLED.addAndGet(cancelled);
+      synchronized (STATES) {
+         State state = STATES.remove(jobs);
+         if (state != null) {
+            state.pending.set(0);
+            state.targetEmergencyWorkers = 0;
+         }
       }
+      VoxyChunkyBackpressure.onIngestShutdown(jobs);
+      return cancelled;
+   }
 
-      if (var2.isEmpty()) {
-         TIMINGS.remove();
+   public static void shutdown(VoxyIngestProgress jobs, int drainedPermits) {
+      long cancelled = detach(jobs);
+      if (cancelled != 0 || drainedPermits != 0) {
+         DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Voxy ingest shutdown: cancelled=%d, drainedPermits=%d.%n",
+            cancelled, drainedPermits);
+      }
+   }
+
+   public static void processStarted() {
+      TIMINGS.start(System.nanoTime());
+   }
+
+   static void processClaimed(long sequence) {
+      TIMINGS.claimed(sequence);
+   }
+
+   public static void runJob(VoxyIngestProgress owner, Runnable job, Runnable next) {
+      processStarted();
+      try {
+         job.run();
+      } catch (Throwable failure) {
+         // 空队列抛错时没有任务可归还。已出队的失败只结清在途额度，不能计入成功吞吐。
+         long sequence = TIMINGS.discard();
+         if (sequence != 0) {
+            owner.finish(sequence, false);
+            FAILED_AFTER_CLAIM.incrementAndGet();
+         }
+         throw failure;
+      }
+      // 继续取下一项可能再次进入本方法。其异常只能结算自己的任务。
+      processFinished(owner, next);
+   }
+
+   public static void processFinished(VoxyIngestProgress var0, Runnable var1) {
+      long sequence = TIMINGS.sequence();
+      long elapsed = TIMINGS.finish(System.nanoTime());
+      if (sequence != 0) var0.finish(sequence, true);
+      if (var0.closed() && sequence == 0) return;
+      if (elapsed >= 0L) {
+         PROCESS_CALLS.incrementAndGet();
+         PROCESS_NANOS.addAndGet(elapsed);
+         SystemPressureMonitor.recordVoxyIngestLatency(elapsed);
       }
 
       COMPLETED.incrementAndGet();
@@ -130,16 +189,12 @@ public final class VoxyIngestBatchScheduler {
       }
    }
 
-   public static long submittedWatermark() {
-      return SUBMITTED.get();
-   }
-
    static long completedWatermark() {
       return COMPLETED.get();
    }
 
-   public static boolean completed(long var0) {
-      return COMPLETED.get() >= var0;
+   static long cancelledWatermark() {
+      return CANCELLED.get();
    }
 
    public static void setInitialDrainActive(boolean var0) {
@@ -157,7 +212,8 @@ public final class VoxyIngestBatchScheduler {
    }
 
    public static double pressureRatio() {
-      return pressureRatioForTest(OBSERVED_JOBS.get(), VoxyChunkyBackpressure.highWatermarkSections());
+      VoxyIngestProgress current = VoxyIngestProgress.current();
+      return current == null ? 0.0 : pressureRatioForTest(current.observedJobs, VoxyChunkyBackpressure.highWatermarkSections());
    }
 
    static double pressureRatioForTest(int var0, int var1) {
@@ -165,8 +221,8 @@ public final class VoxyIngestBatchScheduler {
    }
 
    public static int outstanding() {
-      long var0 = SUBMITTED.get() - COMPLETED.get();
-      return (int)Math.max(0L, Math.min(2147483647L, var0));
+      VoxyIngestProgress current = VoxyIngestProgress.current();
+      return current == null ? 0 : current.outstanding();
    }
 
    public static void requestEmergencyDrain() {
@@ -182,6 +238,8 @@ public final class VoxyIngestBatchScheduler {
    public static void resetTelemetry() {
       TASK_BASE_SUBMITTED.set(SUBMITTED.get());
       TASK_BASE_COMPLETED.set(COMPLETED.get());
+      TASK_BASE_FAILED.set(FAILED_AFTER_CLAIM.get());
+      TASK_BASE_CANCELLED.set(CANCELLED.get());
       EMERGENCY_ACTIVATIONS.set(0L);
       NORMAL_EMERGENCY_ACTIVATIONS.set(0L);
       DRAIN_EMERGENCY_ACTIVATIONS.set(0L);
@@ -192,15 +250,16 @@ public final class VoxyIngestBatchScheduler {
       EMERGENCY_RESTART_SUPPRESSED.set(0L);
       BURST_EVENTS.set(0L);
       PEAK_JOBS.set(0);
-      PEAK_OUTSTANDING.set(outstanding());
-      BURST_ACTIVE.set(false);
+      VoxyIngestProgress current = VoxyIngestProgress.current();
+      PEAK_OUTSTANDING.set(current == null ? 0 : current.outstanding());
+      if (current != null) current.burstActive.set(false);
       PROCESS_CALLS.set(0L);
       PROCESS_NANOS.set(0L);
    }
 
    public static void logTelemetry() {
       DiagnosticLog.infof(
-         "[PlainCraft Chunky AutoGen] Voxy ingest telemetry: submitted=%d, completed=%d, process=%d/%.1fms, peakOutstanding=%d, peakJobs=%d, bursts=%d, emergency=%d activations/%d drained (%d chunky/%d drain), hysteresis=%d holds/%d restarts suppressed, quotaStops=%d, active=%.1fms, finalPressure=%.2f.%n",
+         "[PlainCraft Chunky AutoGen] Voxy ingest telemetry: submitted=%d, completed=%d, process=%d/%.1fms, peakOutstanding=%d, peakJobs=%d, bursts=%d, emergency=%d activations/%d drained (%d chunky/%d drain), hysteresis=%d holds/%d restarts suppressed, quotaStops=%d, active=%.1fms, finalPressure=%.2f, failedAfterClaim=%d, cancelled=%d.%n",
          Math.max(0L, SUBMITTED.get() - TASK_BASE_SUBMITTED.get()),
          Math.max(0L, COMPLETED.get() - TASK_BASE_COMPLETED.get()),
          PROCESS_CALLS.get(),
@@ -216,7 +275,9 @@ public final class VoxyIngestBatchScheduler {
          EMERGENCY_RESTART_SUPPRESSED.get(),
          NORMAL_EMERGENCY_QUOTA_STOPS.get(),
          (double)EMERGENCY_ACTIVE_NANOS.get() / 1000000.0,
-         pressureRatio()
+         pressureRatio(),
+         Math.max(0L, FAILED_AFTER_CLAIM.get() - TASK_BASE_FAILED.get()),
+         Math.max(0L, CANCELLED.get() - TASK_BASE_CANCELLED.get())
       );
    }
 
@@ -233,7 +294,7 @@ public final class VoxyIngestBatchScheduler {
             try {
                int var10 = batchSize(var2.service);
 
-               for (int var4 = 1; var4 < var10 && steal(var2.service); var4++) {
+               for (int var4 = 1; var4 < var10 && var2.jobs.steal(var2.service); var4++) {
                   var1.run();
                }
             } finally {
@@ -260,40 +321,28 @@ public final class VoxyIngestBatchScheduler {
       }
    }
 
-   private static VoxyIngestBatchScheduler.State state(Object var0, Object var1) {
-      synchronized (STATES) {
-         return STATES.computeIfAbsent(var0, var1x -> new VoxyIngestBatchScheduler.State(var1));
-      }
-   }
-
    private static void flush(VoxyIngestBatchScheduler.State var0) {
       int var1 = var0.pending.getAndSet(0);
-      if (var1 > 0) {
+      if (var1 > 0 && !var0.jobs.closed()) {
          invokeExecute(var0.service, var1);
       }
    }
 
-   private static void updatePressure(VoxyIngestBatchScheduler.State var0) {
-      int var1 = numJobs(var0.service) + var0.pending.get();
-      OBSERVED_JOBS.set(var1);
-      PEAK_JOBS.accumulateAndGet(var1, Math::max);
-      int var2 = outstanding();
-      PEAK_OUTSTANDING.accumulateAndGet(var2, Math::max);
-      int var3 = VoxyChunkyBackpressure.highWatermarkSections();
-      int var4 = VoxyChunkyBackpressure.resumeWatermarkSections();
-      int var5 = Math.max(var1, var2);
-      boolean var6 = var5 >= var3;
-      if (var6 && BURST_ACTIVE.compareAndSet(false, true)) {
-         BURST_EVENTS.incrementAndGet();
-      } else if (!var6 && var5 <= var4) {
-         BURST_ACTIVE.set(false);
-      }
-
-      long var7 = System.nanoTime();
-      if (var5 >= var3) {
-         var0.highPressureSinceNanos.compareAndSet(0L, var7);
-      } else if (var5 <= var4) {
-         var0.highPressureSinceNanos.set(0L);
+   private static void updatePressure(State state) {
+      VoxyIngestProgress jobs = state.jobs;
+      int queued = numJobs(state.service) + state.pending.get();
+      jobs.observedJobs = queued;
+      if (jobs != VoxyIngestProgress.current()) return;
+      int outstanding = jobs.outstanding();
+      PEAK_JOBS.accumulateAndGet(queued, Math::max);
+      PEAK_OUTSTANDING.accumulateAndGet(outstanding, Math::max);
+      int pressure = Math.max(queued, outstanding);
+      if (pressure >= VoxyChunkyBackpressure.highWatermarkSections()) {
+         if (jobs.burstActive.compareAndSet(false, true)) BURST_EVENTS.incrementAndGet();
+         state.highPressureSinceNanos.compareAndSet(0L, System.nanoTime());
+      } else if (pressure <= VoxyChunkyBackpressure.resumeWatermarkSections()) {
+         jobs.burstActive.set(false);
+         state.highPressureSinceNanos.set(0L);
       }
    }
 
@@ -306,8 +355,8 @@ public final class VoxyIngestBatchScheduler {
          DiagnosticLog.infof(
             "[PlainCraft Chunky AutoGen] Voxy emergency ingest workers=%d, jobs=%d, outstanding=%d, slope=%.1f/s, ingest-ewma=%.2fms.%n",
             var1,
-            OBSERVED_JOBS.get(),
-            outstanding(),
+            var0.jobs.observedJobs,
+            var0.jobs.outstanding(),
             VoxyChunkyBackpressure.backlogSlopePerSecond(),
             SystemPressureMonitor.voxyIngestLatencyMillis()
          );
@@ -341,9 +390,10 @@ public final class VoxyIngestBatchScheduler {
    }
 
    private static int emergencyWorkerTarget(VoxyIngestBatchScheduler.State var0) {
-      if (var0.processJob != null && accelerated()) {
+      if (var0.processJob != null && var0.jobs == VoxyIngestProgress.current() && accelerated()) {
          updatePressure(var0);
-         int var1 = Math.max(OBSERVED_JOBS.get(), outstanding());
+         if (var0.jobs != VoxyIngestProgress.current()) return 0;
+         int var1 = Math.max(var0.jobs.observedJobs, var0.jobs.outstanding());
          int var2 = VoxyChunkyBackpressure.highWatermarkSections();
          double var3 = SystemPressureMonitor.voxyIngestLatencyMillis();
          double var5 = SystemPressureMonitor.cpuLoad();
@@ -414,11 +464,13 @@ public final class VoxyIngestBatchScheduler {
 
          while (
             accelerated()
+               && !var0.jobs.closed()
+               && var0.jobs == VoxyIngestProgress.current()
                && var0.processJob != null
                && var0.activeEmergencyWorkers.get() <= var0.targetEmergencyWorkers
-               && Math.max(numJobs(var0.service) + var0.pending.get(), outstanding()) > VoxyChunkyBackpressure.resumeWatermarkSections()
+               && Math.max(numJobs(var0.service) + var0.pending.get(), var0.jobs.outstanding()) > VoxyChunkyBackpressure.resumeWatermarkSections()
                && (var1 || var2 < Integer.MAX_VALUE)
-               && steal(var0.service)
+               && var0.jobs.steal(var0.service)
          ) {
             var0.processJob.run();
             if ((++var2 & 7) == 0) {
@@ -433,7 +485,7 @@ public final class VoxyIngestBatchScheduler {
          EMERGENCY_ACTIVE_NANOS.addAndGet(Math.max(0L, var11 - var3));
          if (!var1
             && var2 >= Integer.MAX_VALUE
-            && Math.max(numJobs(var0.service) + var0.pending.get(), outstanding()) > VoxyChunkyBackpressure.resumeWatermarkSections()) {
+            && Math.max(numJobs(var0.service) + var0.pending.get(), var0.jobs.outstanding()) > VoxyChunkyBackpressure.resumeWatermarkSections()) {
             NORMAL_EMERGENCY_QUOTA_STOPS.incrementAndGet();
          }
 
@@ -522,7 +574,11 @@ public final class VoxyIngestBatchScheduler {
       }
    }
 
-   private static boolean steal(Object var0) {
+   static boolean draining() {
+      return DRAINING.get();
+   }
+
+   static boolean steal(Object var0) {
       try {
          Method var1 = stealMethod;
          if (var1 == null || !var1.getDeclaringClass().isInstance(var0)) {
@@ -575,6 +631,7 @@ public final class VoxyIngestBatchScheduler {
    }
 
    private static final class State {
+      private final VoxyIngestProgress jobs;
       private final Object service;
       private final AtomicInteger pending = new AtomicInteger();
       private final AtomicBoolean scheduled = new AtomicBoolean();
@@ -585,7 +642,8 @@ public final class VoxyIngestBatchScheduler {
       private volatile int targetEmergencyWorkers;
       private volatile int lastLoggedEmergencyTarget = -1;
 
-      private State(Object var1) {
+      private State(VoxyIngestProgress jobs, Object var1) {
+         this.jobs = jobs;
          this.service = var1;
       }
    }

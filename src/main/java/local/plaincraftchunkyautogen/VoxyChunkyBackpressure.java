@@ -15,7 +15,7 @@ public final class VoxyChunkyBackpressure {
    private static final double PREDICTED_PRESSURE_CAP = 1.25;
    private static final StackWalker STACK_WALKER = StackWalker.getInstance();
    private static volatile VoxyChunkyBackpressure.Settings SETTINGS = VoxyChunkyBackpressure.Settings.load();
-   private static Object ingestOwner;
+   private static VoxyIngestProgress ingestOwner;
    private static long suspendedSince;
    private static long previousCompleted;
    private static int consumedPerTick;
@@ -117,13 +117,14 @@ public final class VoxyChunkyBackpressure {
    }
 
    /** 已生成的区块在服务端线程交给 Voxy。此处只登记队列，既不丢区块也不等待空位。 */
-   public static void observeChunkyIngest(Object owner, IntSupplier jobs) {
+   public static void observeChunkyIngest(VoxyIngestProgress owner, IntSupplier jobs) {
       if (!SETTINGS.enabled || !isChunkyIngestCall()) return;
       registerIngest(owner, jobs);
    }
 
-   static synchronized void registerIngest(Object owner, IntSupplier jobs) {
-      if (ingestOwner == owner && backlogSupplier != null) return;
+   static synchronized void registerIngest(VoxyIngestProgress owner, IntSupplier jobs) {
+      if (owner.closed() || (ingestOwner == owner && backlogSupplier != null)) return;
+      owner.activate();
       ingestOwner = owner;
       backlogSupplier = jobs;
       resetSamples();
@@ -263,7 +264,7 @@ public final class VoxyChunkyBackpressure {
       );
       if (sample.sampleNanos != previousBacklogNanos) {
          long interval = now - previousBacklogNanos;
-         long completed = VoxyIngestBatchScheduler.completedWatermark();
+         long completed = ingestOwner.completed();
          previousRate = consumedPerTick;
          consumedPerTick = previousBacklogNanos == 0L || interval <= 0 || interval > BACKLOG_TREND_MAX_AGE_NANOS ? 0
             : (int) Math.min(SETTINGS.sectionCreditLimit, (completed - previousCompleted) * BACKLOG_SAMPLE_INTERVAL_NANOS / interval);

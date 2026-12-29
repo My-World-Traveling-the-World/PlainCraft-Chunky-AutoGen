@@ -1,7 +1,7 @@
 package local.plaincraftchunkyautogen.mixin;
 
-import java.util.function.IntSupplier;
-import local.plaincraftchunkyautogen.VoxySaveBackpressure;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import local.plaincraftchunkyautogen.VoxySaveBatchScheduler;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
@@ -12,7 +12,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Pseudo
@@ -22,7 +21,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 )
 public abstract class VoxySaveBackpressureMixin {
    @Unique
-   private IntSupplier plaincraft$backlogSupplier;
+   private final VoxySaveBatchScheduler.Session plaincraft$session = new VoxySaveBatchScheduler.Session();
 
    @Shadow(
       remap = false
@@ -42,9 +41,8 @@ public abstract class VoxySaveBackpressureMixin {
       require = 0
    )
    private void plaincraft$registerSaveBacklog(CallbackInfoReturnable<Boolean> var1) {
-      if (this.plaincraft$backlogSupplier == null) {
-         this.plaincraft$backlogSupplier = this::getTaskCount;
-         VoxySaveBackpressure.register(this.plaincraft$backlogSupplier);
+      if (plaincraft$session.needsRegistration()) {
+         plaincraft$session.register(this::getTaskCount);
       }
    }
 
@@ -58,7 +56,7 @@ public abstract class VoxySaveBackpressureMixin {
       require = 0
    )
    private void plaincraft$batchSaveDispatch(@Coerce Object var1) {
-      VoxySaveBatchScheduler.submit(this, var1, this::plaincraft$invokeProcessJob);
+      VoxySaveBatchScheduler.submit(plaincraft$session, var1, this::plaincraft$invokeProcessJob);
    }
 
    @Inject(
@@ -69,37 +67,16 @@ public abstract class VoxySaveBackpressureMixin {
       require = 0
    )
    private void plaincraft$includePendingDispatches(CallbackInfoReturnable<Integer> var1) {
-      var1.setReturnValue(var1.getReturnValueI() + VoxySaveBatchScheduler.pending(this));
+      var1.setReturnValue(var1.getReturnValueI() + VoxySaveBatchScheduler.pending(plaincraft$session));
    }
 
-   @Inject(
-      method = {"shutdown"},
-      at = {@At("HEAD")},
-      remap = false,
-      require = 0
-   )
-   private void plaincraft$flushPendingDispatches(CallbackInfo var1) {
-      VoxySaveBatchScheduler.flushOwner(this);
+   @WrapMethod(method = "shutdown()V", remap = false, require = 0)
+   private void plaincraft$closeSave(Operation<Void> original) {
+      plaincraft$session.runShutdown(() -> original.call());
    }
 
-   @Inject(
-      method = {"processJob"},
-      at = {@At("RETURN")},
-      remap = false,
-      require = 0
-   )
-   private void plaincraft$drainSaveBatch(CallbackInfo var1) {
-      VoxySaveBatchScheduler.saveFinished();
-      VoxySaveBatchScheduler.drainBatch(this, this::plaincraft$invokeProcessJob);
-   }
-
-   @Inject(
-      method = {"processJob"},
-      at = {@At("HEAD")},
-      remap = false,
-      require = 0
-   )
-   private void plaincraft$timeSaveJob(CallbackInfo var1) {
-      VoxySaveBatchScheduler.saveStarted();
+   @WrapMethod(method = "processJob()V", remap = false, require = 0)
+   private void plaincraft$timeSaveJob(Operation<Void> original) {
+      VoxySaveBatchScheduler.runJob(plaincraft$session, () -> original.call(), this::plaincraft$invokeProcessJob);
    }
 }

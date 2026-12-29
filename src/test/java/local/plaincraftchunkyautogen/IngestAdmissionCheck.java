@@ -1,5 +1,6 @@
 package local.plaincraftchunkyautogen;
 
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -27,8 +28,8 @@ public final class IngestAdmissionCheck {
         if (!VoxyChunkyBackpressure.fitsWindow(0, 0, 128, 512, 2, 64, 0)) {
             throw new AssertionError("空队列至少能投递一个区块");
         }
-        Object oldOwner = new Object();
-        Object newOwner = new Object();
+        var oldOwner = new VoxyIngestProgress();
+        var newOwner = new VoxyIngestProgress();
         AtomicInteger jobs = new AtomicInteger(77_069);
         VoxyChunkyBackpressure.registerIngest(oldOwner, jobs::get);
         check(false, 28, 1);
@@ -54,7 +55,51 @@ public final class IngestAdmissionCheck {
         check(false, 0, 39);
         VoxyChunkyBackpressure.onIngestShutdown(newOwner);
         checkTicketRelease();
+        checkOutOfOrderAndShutdown();
+        checkShutdownBetweenStealAndPop();
+        checkIndependentReleaseAndFailedShutdown();
+        checkIngestPressureReplacement();
+        checkSaveShutdown();
+        checkJobTiming();
         System.out.println("PASS Chunky producer admission: pressure, drain, probe, replacement, shutdown");
+    }
+
+    private static void checkJobTiming() throws InterruptedException {
+        var ingest = new VoxyJobTimer();
+        var save = new VoxyJobTimer();
+        ingest.start(10);
+        save.start(11);
+        for (int i = 0; i < 32; i++) ingest.start(12 + i);
+        var other = new AtomicReference<Long>();
+        Thread worker = Thread.ofPlatform().start(() -> other.set(ingest.finish(50)));
+        worker.join();
+        if (other.get() != -1 || save.finish(51) != 40) {
+            throw new AssertionError("其他线程或另一条计时路径取走当前任务");
+        }
+        for (int i = 31; i >= 0; i--) {
+            if (ingest.finish(60) != 60 - (12 + i)) throw new AssertionError("嵌套计时次序错误");
+        }
+        if (ingest.finish(70) != 60 || ingest.finish(71) != -1) throw new AssertionError("外层计时未清空");
+        ingest.start(80);
+        if (ingest.finish(80) != 0) throw new AssertionError("相同起止时刻应记作零耗时");
+        ingest.start(81);
+        ingest.claimed(41);
+        ingest.start(82);
+        if (ingest.discard() != 0 || ingest.discard() != 41 || ingest.discard() != 0) {
+            throw new AssertionError("内层空队列不能结算外层已取出的任务");
+        }
+
+        long completed = VoxyIngestBatchScheduler.completedWatermark();
+        var owner = new VoxyIngestProgress();
+        VoxyIngestBatchScheduler.processStarted();
+        VoxySaveBatchScheduler.saveStarted();
+        VoxyIngestBatchScheduler.processFinished(owner, () -> {});
+        VoxySaveBatchScheduler.saveFinished();
+        VoxyIngestBatchScheduler.processFinished(owner, () -> {});
+        if (VoxyIngestBatchScheduler.completedWatermark() != completed + 2) {
+            throw new AssertionError("缺少开始回调时仍需归还一次摄取额度");
+        }
+        System.out.println("PASS Voxy job timers: nested, separate workers, save and ingest, unmatched completion");
     }
 
     private static void checkTicketRelease() throws InterruptedException {
@@ -69,26 +114,312 @@ public final class IngestAdmissionCheck {
         if (releases.get() != 1 || !server.isEmpty()) throw new AssertionError("无积压时直接释放一次");
 
         // 用真实调度器的提交和完成事件推进水位，模拟后一块先于前一块释放的请求到来。
-        var owner = new Object();
+        var owner = new VoxyIngestProgress();
+        owner.activate();
+        var queue = new ConcurrentLinkedDeque<>();
+        Runnable take = () -> owner.pop(queue);
         var service = new Object() {
+            private boolean stolen;
             public void execute() {}
             public int numJobs() { return 0; }
+            public boolean steal() {
+                if (stolen) return false;
+                stolen = true;
+                return true;
+            }
         };
-        VoxyIngestBatchScheduler.submit(owner, service);
+        Runnable submit = () -> {
+            owner.add(queue, service);
+            VoxyIngestBatchScheduler.submit(owner, service);
+        };
+        submit.run();
         var error = new IllegalStateException("区块加载失败");
         complete.accept(null, error);
         if (releases.get() != 2 || cause.get() != error) throw new AssertionError("失败时应直接传回原异常");
         complete.accept(null, null);
         if (releases.get() != 2 || !server.isEmpty()) throw new AssertionError("仍有摄取任务时提前释放");
 
-        VoxyIngestBatchScheduler.submit(owner, service);
-        VoxyIngestBatchScheduler.processFinished(owner, () -> {});
+        submit.run();
+        VoxyIngestBatchScheduler.runJob(owner, take, () -> {});
         Runnable callback = server.poll(2, TimeUnit.SECONDS);
         if (callback == null || releases.get() != 2) throw new AssertionError("首批完成后应交给服务器执行");
         callback.run();
-        VoxyIngestBatchScheduler.processFinished(owner, () -> {});
+        VoxyIngestBatchScheduler.runJob(owner, take, () -> {});
         if (releases.get() != 3 || cause.get() != null || !server.isEmpty()) throw new AssertionError("区块票重复释放");
         System.out.println("PASS Chunky ticket release: immediate, failed, deferred, original executor, once");
+
+        long completed = VoxyIngestBatchScheduler.completedWatermark();
+        submit.run();
+        long target = owner.submitted();
+        complete.accept(null, null);
+        var failure = new IllegalStateException("Voxy 工作线程失败");
+        Runnable fail = () -> { throw failure; };
+        Runnable unexpected = () -> { throw new AssertionError("异常退出后不应继续批量处理"); };
+        expectFailure(failure, () -> VoxyIngestBatchScheduler.runJob(owner, fail, unexpected));
+        if (VoxyIngestBatchScheduler.outstanding() != 1 || owner.settled(target)) {
+            throw new AssertionError("取任务失败不能归还额度");
+        }
+        Runnable claimedFailure = () -> VoxyIngestBatchScheduler.runJob(owner, () -> {
+            take.run();
+            throw failure;
+        }, unexpected);
+        expectFailure(failure, claimedFailure);
+        if (VoxyIngestBatchScheduler.outstanding() != 0 || !owner.settled(target)
+                || VoxyIngestBatchScheduler.completedWatermark() != completed) {
+            throw new AssertionError("已出队的异常任务应结清额度，不能计为成功");
+        }
+        callback = server.poll(2, TimeUnit.SECONDS);
+        if (callback == null) throw new AssertionError("已出队的失败任务仍阻塞区块票");
+        callback.run();
+        if (releases.get() != 4 || !server.isEmpty()) throw new AssertionError("异常路径重复释放区块票");
+
+        // 外层已正常完成，批量取出的下一项失败。第三项仍应占用额度。
+        for (int i = 0; i < 3; i++) submit.run();
+        VoxyIngestBatchScheduler.setInitialDrainActive(true);
+        try {
+            expectFailure(failure, () -> VoxyIngestBatchScheduler.runJob(owner, take, claimedFailure));
+        } finally {
+            VoxyIngestBatchScheduler.setInitialDrainActive(false);
+        }
+        if (VoxyIngestBatchScheduler.outstanding() != 1
+                || VoxyIngestBatchScheduler.completedWatermark() != completed + 1) {
+            throw new AssertionError("批量重入异常导致重复结算或漏记外层完成");
+        }
+        VoxyIngestBatchScheduler.runJob(owner, take, unexpected);
+        double saveLatency = SystemPressureMonitor.voxySaveLatencyMillis();
+        expectFailure(failure, () -> VoxySaveBatchScheduler.runJob(owner, fail, unexpected));
+        VoxySaveBatchScheduler.saveFinished();
+        if (SystemPressureMonitor.voxySaveLatencyMillis() != saveLatency) {
+            throw new AssertionError("失败保存留下了耗时样本或未收尾的计时");
+        }
+        VoxySaveBatchScheduler.runJob(owner, () -> {}, unexpected);
+        VoxyIngestBatchScheduler.shutdown(owner, 0);
+        System.out.println("PASS Voxy job failures: before/after pop, deferred ticket, batch reentry and save");
+    }
+
+    private static void checkOutOfOrderAndShutdown() throws InterruptedException {
+        var old = new VoxyIngestProgress();
+        var current = new VoxyIngestProgress();
+        var queue = new ConcurrentLinkedDeque<>();
+        var newQueue = new ConcurrentLinkedDeque<>();
+        var server = new LinkedBlockingQueue<Runnable>();
+        var releases = new AtomicInteger();
+        var release = VoxyChunkReleaseGate.afterIngest((v, e) -> releases.incrementAndGet(), server::add);
+        var service = new Object() {
+            public void execute() {}
+            public int numJobs() { return 0; }
+        };
+        long cancelled = VoxyIngestBatchScheduler.cancelledWatermark();
+        VoxyChunkyBackpressure.registerIngest(old, () -> 0);
+        old.add(queue, "A");
+        release.accept(null, null);
+        long first = old.submitted();
+        // A 先入队，但 B 先发 execute。领取、完成和取消必须按原队列归属。
+        old.add(queue, "B");
+        VoxyIngestBatchScheduler.submit(old, service);
+        VoxyIngestBatchScheduler.runJob(old, () -> {
+            if (!old.pop(queue).equals("A")) throw new AssertionError("领取顺序错误");
+            VoxyIngestBatchScheduler.submit(old, service);
+            var failure = new IllegalStateException("B 处理失败");
+            expectFailure(failure, () -> VoxyIngestBatchScheduler.runJob(old, () -> {
+                if (!old.pop(queue).equals("B")) throw new AssertionError("第二次领取顺序错误");
+                throw failure;
+            }, () -> {}));
+            old.add(queue, "C");
+            VoxyIngestBatchScheduler.runJob(old, () -> old.pop(queue), () -> {});
+            if (old.settled(first) || !server.isEmpty() || old.completed() != 1) {
+                throw new AssertionError("后续成功或失败的任务提前放行了 A");
+            }
+            old.add(queue, "有执行许可");
+            VoxyIngestBatchScheduler.submit(old, service);
+            old.add(queue, "尚未通知执行器");
+            VoxyChunkyBackpressure.registerIngest(current, () -> 0);
+            current.add(newQueue, "新服务");
+            VoxyIngestBatchScheduler.shutdown(old, 1);
+            VoxyIngestBatchScheduler.submit(old, service);
+            if (old.settled(first) || old.outstanding() != 1 || old.completed() != 1
+                    || VoxyIngestBatchScheduler.cancelledWatermark() != cancelled + 2) {
+                throw new AssertionError("关服应只取消未领取任务，保留旧服务仍执行的 A");
+            }
+        }, () -> {});
+        if (!old.settled(old.submitted()) || old.outstanding() != 0 || current.completed() != 0
+                || VoxyIngestBatchScheduler.outstanding() != 1 || current.settled(current.submitted())) {
+            throw new AssertionError("旧服务尾部完成污染了新服务");
+        }
+        Runnable callback = server.poll(2, TimeUnit.SECONDS);
+        if (callback == null) throw new AssertionError("新服务积压拖延旧票释放");
+        callback.run();
+        release.accept(null, null);
+        if (releases.get() != 1 || !server.isEmpty()) throw new AssertionError("新票提前放行");
+        VoxyIngestBatchScheduler.shutdown(current, 1);
+        callback = server.poll(2, TimeUnit.SECONDS);
+        if (callback == null) throw new AssertionError("关服后的排队任务拖延票释放");
+        callback.run();
+        if (releases.get() != 2 || current.completed() != 0 || VoxyIngestBatchScheduler.outstanding() != 0) {
+            throw new AssertionError("关服错误归还、重复释放或遗留额度");
+        }
+        System.out.println("PASS Voxy FIFO tickets: out-of-order success/failure, delayed dispatch, closure and replacement");
+    }
+
+    private static void checkShutdownBetweenStealAndPop() {
+        var jobs = new VoxyIngestProgress();
+        var queue = new ConcurrentLinkedDeque<>();
+        var service = new Object() {
+            public void execute() {}
+            public int numJobs() { return 0; }
+            public boolean steal() { return true; }
+        };
+        for (int i = 0; i < 3; i++) {
+            jobs.add(queue, i);
+            VoxyIngestBatchScheduler.submit(jobs, service);
+        }
+        long before = VoxyIngestBatchScheduler.cancelledWatermark();
+        VoxyIngestBatchScheduler.setInitialDrainActive(true);
+        try {
+            VoxyIngestBatchScheduler.runJob(jobs, () -> jobs.pop(queue), () -> {
+                VoxyIngestBatchScheduler.shutdown(jobs, 1);
+                if (jobs.settled(2) || jobs.outstanding() != 1) {
+                    throw new AssertionError("排空线程已取得的许可被关服提前取消");
+                }
+                VoxyIngestBatchScheduler.runJob(jobs, () -> jobs.pop(queue), () -> {});
+            });
+        } finally {
+            VoxyIngestBatchScheduler.setInitialDrainActive(false);
+        }
+        if (!jobs.settled(3) || jobs.completed() != 2 || jobs.outstanding() != 0
+                || VoxyIngestBatchScheduler.cancelledWatermark() != before + 1) {
+            throw new AssertionError("关服重复结算排空线程持有的许可");
+        }
+        System.out.println("PASS Voxy shutdown after steal: 2 completed, 1 cancelled, no leaked or double credit");
+    }
+
+    private static void checkIndependentReleaseAndFailedShutdown() throws InterruptedException {
+        var old = new VoxyIngestProgress();
+        var current = new VoxyIngestProgress();
+        var server = new LinkedBlockingQueue<Runnable>();
+        var released = new StringBuilder();
+        var service = new Object() {
+            public void execute() {}
+            public int numJobs() { return 0; }
+        };
+        VoxyChunkyBackpressure.registerIngest(old, () -> 1);
+        old.add(new ConcurrentLinkedDeque<>(), "old");
+        VoxyIngestBatchScheduler.submit(old, service);
+        VoxyChunkReleaseGate.afterIngest((v, e) -> released.append('A'), server::add).accept(null, null);
+
+        var queue = new ConcurrentLinkedDeque<>();
+        VoxyChunkyBackpressure.registerIngest(current, () -> 17);
+        current.add(queue, "new");
+        VoxyIngestBatchScheduler.submit(current, service);
+        VoxyChunkReleaseGate.afterIngest((v, e) -> released.append('B'), server::add).accept(null, null);
+        VoxyIngestBatchScheduler.runJob(current, () -> current.pop(queue), () -> {});
+        Runnable next = server.poll(2, TimeUnit.SECONDS);
+        if (next == null) throw new AssertionError("新世界已就绪的票仍在等待旧服务超时");
+        next.run();
+        if (!"B".contentEquals(released) || old.settled(1)) {
+            throw new AssertionError("两个服务的票据未独立放行");
+        }
+
+        var failure = new IllegalStateException("Service.shutdown 退出异常");
+        long cancelled = VoxyIngestBatchScheduler.cancelledWatermark();
+        Runnable close = () -> VoxyIngestBatchScheduler.runShutdown(old, () -> { throw failure; });
+        expectFailure(failure, close);
+        expectFailure(failure, close);
+        next = server.poll(2, TimeUnit.SECONDS);
+        if (next == null) throw new AssertionError("异常停机遗留区块票");
+        next.run();
+        if (!"BA".contentEquals(released) || !server.isEmpty() || !old.closed() || old.outstanding() != 0
+                || VoxyIngestBatchScheduler.cancelledWatermark() != cancelled + 1
+                || VoxyIngestProgress.current() != current || VoxyChunkyBackpressure.currentBacklog() != 17) {
+            throw new AssertionError("异常退出重复取消、污染替代服务或遗留未完成任务");
+        }
+        VoxyIngestBatchScheduler.runShutdown(current, () -> VoxyIngestBatchScheduler.shutdown(current, 0));
+        if (VoxyIngestProgress.current() != null || VoxyChunkyBackpressure.currentBacklog() != 0) {
+            throw new AssertionError("正常停机后仍持有摄取服务");
+        }
+        System.out.println("PASS Voxy service-local tickets: new before old, failed shutdown twice, cancelled once");
+    }
+
+    private static void checkIngestPressureReplacement() {
+        var old = new VoxyIngestProgress();
+        var current = new VoxyIngestProgress();
+        var queue = new ConcurrentLinkedDeque<>();
+        int high = VoxyChunkyBackpressure.highWatermarkSections();
+        var service = new Object() {
+            boolean switchDuringRead;
+            public void execute() {}
+            public int numJobs() {
+                if (switchDuringRead) VoxyChunkyBackpressure.registerIngest(current, () -> 0);
+                return queue.size();
+            }
+        };
+        VoxyChunkyBackpressure.registerIngest(old, service::numJobs);
+        for (int i = 0; i <= high; i++) {
+            old.add(queue, service);
+            VoxyIngestBatchScheduler.submit(old, service);
+        }
+        Runnable finishOne = () -> VoxyIngestBatchScheduler.runJob(old, () -> old.pop(queue), () -> {});
+        finishOne.run();
+        if (VoxyIngestBatchScheduler.pressureRatio() != 1.0) throw new AssertionError("旧服务未达到高水位");
+
+        VoxyChunkyBackpressure.registerIngest(current, () -> 0);
+        double inherited = VoxyIngestBatchScheduler.pressureRatio();
+        // 在旧服务读取积压的中途再切换一次，覆盖取数后才返回的旧样本。
+        VoxyChunkyBackpressure.registerIngest(old, service::numJobs);
+        service.switchDuringRead = true;
+        finishOne.run();
+        VoxyIngestBatchScheduler.shutdown(old, queue.size());
+        double late = VoxyIngestBatchScheduler.pressureRatio();
+        if (VoxyIngestProgress.current() != current || inherited != 0 || late != 0) {
+            throw new AssertionError("Idle ingest pressure: inherited=" + inherited + ", late=" + late);
+        }
+        VoxyIngestBatchScheduler.shutdown(current, 0);
+        System.out.println("PASS Voxy ingest pressure: high=" + high + ", inherited=" + inherited + ", late=" + late);
+    }
+
+    private static void checkSaveShutdown() {
+        var calls = new AtomicInteger();
+        var service = new Object() {
+            public void execute() { calls.incrementAndGet(); }
+            public int numJobs() { return 0; }
+        };
+        var failure = new IllegalStateException("保存退出异常");
+        for (boolean failRead : new boolean[]{false, true}) {
+            var old = new VoxySaveBatchScheduler.Session();
+            var current = new VoxySaveBatchScheduler.Session();
+            old.register(() -> {
+                current.register(() -> 23);
+                if (failRead) throw failure;
+                return 8192;
+            });
+            VoxySaveBatchScheduler.submit(old, service, () -> {});
+            if (VoxySaveBackpressure.currentBacklog() != 0 || VoxySaveBackpressure.currentBacklog() != 23) {
+                throw new AssertionError("旧保存服务的读数或异常覆盖了新服务");
+            }
+            expectFailure(failure, () -> old.runShutdown(() -> { throw failure; }));
+            int before = calls.get();
+            old.register(() -> 999);
+            VoxySaveBatchScheduler.submit(old, service, () -> {});
+            old.runShutdown(() -> {});
+            if (calls.get() != before || VoxySaveBackpressure.currentBacklog() != 23) {
+                throw new AssertionError("已关闭的保存服务重新注册或注销了新世界");
+            }
+            VoxySaveBatchScheduler.submit(current, service, () -> {});
+            current.runShutdown(() -> {});
+            if (VoxySaveBackpressure.currentBacklog() != 0 || VoxySaveBackpressure.pressureRatio() != 0) {
+                throw new AssertionError("保存服务退出后仍保留积压供应器或压力读数");
+            }
+        }
+        System.out.println("PASS Voxy save cleanup: replacement during read, stale failure, late dispatch, closure");
+    }
+
+    private static void expectFailure(RuntimeException expected, Runnable action) {
+        try {
+            action.run();
+            throw new AssertionError("任务异常被吞掉");
+        } catch (RuntimeException failure) {
+            if (failure != expected) throw failure;
+        }
     }
 
     private static void window(boolean expected, int backlog, int inFlight, int drain) {

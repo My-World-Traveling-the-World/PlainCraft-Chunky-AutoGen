@@ -25,16 +25,26 @@ public final class VoxySaveBackpressure {
 
    static synchronized void reloadSettings() {
       SETTINGS = VoxySaveBackpressure.Settings.load();
+      resetSamples();
+   }
+
+   private static void resetSamples() {
       currentBacklog = 0;
       previousBacklog = 0;
       previousBacklogNanos = 0L;
       backlogSlopePerSecond = 0.0;
    }
 
-   public static void register(IntSupplier var0) {
-      if (var0 != null) {
-         backlogSupplier = var0;
-      }
+   public static synchronized void register(IntSupplier supplier) {
+      if (supplier == null || backlogSupplier == supplier) return;
+      resetSamples();
+      backlogSupplier = supplier;
+   }
+
+   static synchronized void unregister(IntSupplier supplier) {
+      if (supplier == null || backlogSupplier != supplier) return;
+      resetSamples();
+      backlogSupplier = null;
    }
 
    public static int limitWorkingCount(int var0, int var1) {
@@ -145,15 +155,13 @@ public final class VoxySaveBackpressure {
       }
    }
 
-   private static int readBacklog(IntSupplier var0) {
+   private static int readBacklog(IntSupplier supplier) {
+      if (backlogSupplier != supplier) return 0;
       try {
-         int var1 = Math.max(0, var0.getAsInt());
-         recordBacklog(var1);
-         currentBacklog = var1;
-         return var1;
-      } catch (Throwable var2) {
-         backlogSupplier = null;
-         currentBacklog = 0;
+         // 调用服务时不持有采样锁，旧服务的迟到读数和异常都不能影响新服务。
+         return recordBacklog(supplier, Math.max(0, supplier.getAsInt()));
+      } catch (RuntimeException stopped) {
+         unregister(supplier);
          return 0;
       }
    }
@@ -171,7 +179,8 @@ public final class VoxySaveBackpressure {
       }
    }
 
-   private static synchronized void recordBacklog(int var0) {
+   private static synchronized int recordBacklog(IntSupplier supplier, int var0) {
+      if (backlogSupplier != supplier) return 0;
       long var1 = System.nanoTime();
       long var3 = previousBacklogNanos;
       if (var0 <= SETTINGS.resumeWatermarkSections && var0 <= previousBacklog) {
@@ -191,6 +200,8 @@ public final class VoxySaveBackpressure {
 
       previousBacklog = var0;
       previousBacklogNanos = var1;
+      currentBacklog = var0;
+      return var0;
    }
 
    private static int predictedBacklog() {
