@@ -5,7 +5,7 @@
 - [x] `checkIngest` 将旧服务推到 768 节高水位，再切到空闲服务。修复前新服务立即读到 `1.0` 的压力比。在旧服务读取积压的途中切换，旧读数返回并关停旧服务后，新服务仍读到 `767/768`。反例见 `build/verify-voxy-pressure-before.log`。
 - [x] `VoxyIngestProgress` 按服务保存积压读数和高压标记。Chunky 和 OpenCL 只取当前服务的压力，紧急排空线程按所属队列的在途数判断，切换后停止续取。上述两种回放中新服务的压力比均为 `0.0`。已用 `javap` 核对正式包的读取路径。
 - [x] JDK 21.0.5、Gradle 8.8 使用 WAYFARING 启用的编译依赖，`--offline --dependency-verification=strict --no-parallel --max-workers=2 build --rerun-tasks` 用时 37 秒，13 项执行通过。覆盖摄取、保存、选区预检与恢复、命令权限和访问加宽器校验。日志见 `build/verify-voxy-pressure.log`。
-- [x] 本地正式包 `build/libs/plaincraft-chunky-autogen-0.7.47-chunky-runtime.jar` 共 665,163 字节，SHA-256 `f656dafffb52e21072b6b2744046d6e0d09813d8b8a5fc53a796aea55f6d32ae`。
+- [x] 本地正式包 `build/libs/plaincraft-chunky-autogen-0.7.47-chunky-runtime.jar` 共 665,163 字节，SHA-256 `f656dafffb52e21072b6b2744046d6e0d09813d8b8a5fc53a796aea55f6d32ae`。 已按 Fabric ID 替换 WAYFARING 启用包，回读 SHA-256 一致。
 
 ## 2026-12-29　选区预检与恢复
 
