@@ -2,6 +2,17 @@
 
 `plaincraft-chunky-autogen` 在 PlainCraft 世界生成体系中承担**服务端预生成总控与资源让渡枢纽**角色，通过 `roadweaver_api` 标准契约与直接/桥接机制和周边模组协作。
 
+## 预生成入口
+
+| 入口 | 执行方 | 用途 |
+| --- | --- | --- |
+| `/chunky` 原生命令 | Chunky | 选择范围、生成区块、保存进度和恢复任务。 |
+| 手动菜单、`/plaincraftchunky`、`/chunky wall`、`/chunky line` | Chunky AutoGen 调用 Chunky | 圆形、长城群系和两条巨构走廊。`/greatwall chunky` 共用长城任务。自动触发由 `enabled` 控制，关闭后仍可手动提交。 |
+| `/plaincraftchunktime` | Chunky AutoGen 内置 `ChunkyTimeFreeze` | 控制预生成期间的昼夜循环。 |
+| `/vss chunky` | VSS 自有队列 | 为远景生成真实区块列，受 VSS 的 `enableChunkGeneration` 控制，单独查询进度。 |
+
+AutoGen 通过 `PlanningReadinessApi` 向道路请求选区就绪。长城提供已发布的群系区块，巨构直线使用当前位置和目标中心。相邻区域道路合并与河流分区取点由 RoadWeaver 执行。具体覆盖规则见[配置与命令指南](../guide/configuration.md#道路和河流会规划到哪里)。
+
 ## 协同架构图
 
 ```mermaid

@@ -1,5 +1,12 @@
 # Chunky AutoGen 开发交接
 
+## 2026-12-30　配套道路扩区优化
+
+- [x] 复核四种菜单选区、昼夜冻结、C2ME 调度与 VSS 独立预生成入口，见[系统集成总览](docs/integration/overview.md)。选区预检仍按实际命中的 32×32 区块区域计数。
+- [x] 配套 RoadWeaver 合并相邻首次规划，河流只收本区路线列。八通道、每轮全部完成的离线样例中，弯折墙 17 个区域用 5 次规划，巨构长斜线 189 个区域用 65 次规划。核心矩形并集逐区一致。规则见[配置与命令指南](docs/guide/configuration.md#道路和河流会规划到哪里)。
+- [x] AutoGen 0.7.49 离线 `check --rerun-tasks` 全部 10 个构建任务通过，含选区进度、命令权限、恢复与取消。WAYFARING 本轮更新道路主包，AutoGen 包的 SHA-256 前缀为 `764edf6fad7c`。本机客户端 `enabled=false` 关闭自动触发，手动菜单可用。VSS 另有独立队列，当前 `enableChunkGeneration=false`。
+- [ ] 实机按 `【Chunky区域道路规划】` 的 `regions`、`phase=PREWARM` 的 `positions` 和河流 `requiredPlates`、`elapsedMs` 核对实际节省量，关注通道收缩、跨区接边及失败重试。
+
 ## 2026-12-30　0.7.49 四种选区菜单与长城统一命令
 
 - [x] `/chunky wall`、`/plaincraftchunky wall` 与 `/greatwall chunky` 共用启动、查询和取消逻辑。长城加载时才注册，保留 Chunky 已占用的同名子命令。原有长城群系选区及两条巨构直线共用预检和任务队列。
@@ -9,7 +16,7 @@
 - [x] 严格离线 `build --rerun-tasks` 用时 17 秒，13 个 Gradle 任务全部执行通过。新增按钮命令、五档 GUI 布局、网络编解码、旧页面取消与任务排空回归。本地 `build/verify-menu-release.log`。在 Fabric Loader 0.20.1 离线加载正式包与部署包，核对 Chunky 1.4.23、长城包共存时的原生及扩展命令，见 `build/command-knot/menu-deployed.log`。
 - [x] 离线弯折墙选区命中 17/81 个区域，长斜线选区命中 189/4,160 个区域。原生迭代器在模拟世界检查 62,301 块，跳过 31,151 块，提交 31,150 块，三类坐标表从第 1,234 项后恢复。道路和河流的额外搜索范围见[配置与命令指南](docs/guide/configuration.md)。
 - [x] 按 Fabric ID 备份并替换 WAYFARING 唯一启用的 AutoGen 0.7.48。新包 `plaincraft-chunky-autogen-0.7.49-chunky-runtime.jar` 共 767,611 字节，构建与客户端回读 SHA-256 均为 `764edf6fad7c4429b078c717e98863a915a8950e10595265d667a438399b3fb1`。
-- [ ] 实机核对字体与缩放、关闭再打开、跨区计数、四种目标和取消。评估长路跨多个区域时 `prewarmRegionStreamsAsync` 重扫整条路径的实际开销，结合 `requiredPlates` 和 `elapsedMs` 判断。
+- [ ] 实机核对字体与缩放、关闭再打开、跨区计数、四种目标和取消。
 
 ## 2026-12-30　0.7.48 巨构直线预生成
 
