@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import org.popcraft.chunky.ChunkyProvider;
 import org.popcraft.chunky.GenerationTask;
 import org.popcraft.chunky.Selection;
@@ -41,6 +42,28 @@ public final class ChunkListTask {
             Files.deleteIfExists(temporary);
         }
         return name;
+    }
+
+    /** 只在存档恢复预检时读取已保存的实际选区。磁盘读取不占用服务器刻。 */
+    static CompletableFuture<long[]> restoreChunks(String name, int count) {
+        var file = ChunkyProvider.get().getConfig().getDirectory().resolve(name + ".csv");
+        return CompletableFuture.supplyAsync(() -> {
+            try (var input = Files.newBufferedReader(file)) {
+                var chunks = java.util.stream.LongStream.builder();
+                int rows = 0;
+                for (String row; (row = input.readLine()) != null; ) {
+                    int comma = row.indexOf(',');
+                    if (comma < 1 || ++rows > count) throw new IOException("选区坐标表格式错误");
+                    int x = Integer.parseInt(row, 0, comma, 10);
+                    int z = Integer.parseInt(row, comma + 1, row.length(), 10);
+                    chunks.accept(Integer.toUnsignedLong(x) | ((long) z << 32));
+                }
+                if (rows != count) throw new IOException("选区坐标数与保存值不符");
+                return chunks.build().toArray();
+            } catch (IOException error) {
+                throw new java.io.UncheckedIOException(error);
+            }
+        });
     }
 
     static Object start(String name, double x, double z, int radiusChunks, int count) {

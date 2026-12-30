@@ -2,8 +2,12 @@ package local.plaincraftchunkyautogen;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.shiroha233.roadweaver.api.RoadWeaverApi;
+import net.shiroha233.roadweaver.api.incoming.CorridorPlanning;
 import net.shiroha233.roadweaver.api.incoming.ReadinessState;
 import org.popcraft.chunky.ChunkyProvider;
 import static local.plaincraftchunkyautogen.ChunkyRoadAwareCoordinator.*;
@@ -95,17 +99,73 @@ public final class SelectionSessionCheck {
         checkLines(nextB);
         checkMenu(nextB);
         CorridorCheck.run();
+        checkCorridorStages(nextB);
         onServerStopping(nextB);
         Files.delete(a.save);
         Files.delete(b.save);
         System.out.println("PASS Chunky queue session: idle, reselect, switch, late events, readiness retries, restore, cancel");
     }
 
+    private static void checkCorridorStages(MinecraftServer server) throws Exception {
+        onServerStarted(server);
+        onServerTick(server);
+        var calls = new java.util.ArrayList<String>();
+        var rivers = new CompletableFuture<Void>();
+        var villages = new CompletableFuture<Void>();
+        var valid = new java.util.concurrent.atomic.AtomicReference<BooleanSupplier>();
+        long[] chunks = {0L, 32L, 64L};
+        RoadWeaverApi.provider = new CorridorPlanning() {
+            @Override public CompletableFuture<Void> prewarmCorridor(ServerLevel level, long[] area, BooleanSupplier current) {
+                check(java.util.Arrays.equals(chunks, area), "走廊预检覆盖发生变化");
+                calls.add("rivers");
+                valid.set(current);
+                return rivers;
+            }
+
+            @Override public CompletableFuture<Void> connectCorridorVillages(ServerLevel level, long[] area,
+                                                                            boolean wall, BooleanSupplier current) {
+                check(wall && java.util.Arrays.equals(chunks, area), "长城补接误用外接矩形");
+                calls.add("villages");
+                return villages;
+            }
+        };
+        int requests = server.level.requests;
+        state = ReadinessState.IN_PROGRESS;
+        queueList(server, server.level, ChunkListType.WALL, chunks);
+        onServerTick(server);
+        check(server.level.requests == requests && preflight && calls.size() == 1, "河网未完成就申请道路");
+        check(wallStatus(server, false).contains("预热沿线河网"), "未显示河流阶段");
+        rivers.complete(null);
+        onServerTick(server);
+        check(server.level.requests == requests + 3 && calls.size() == 1, "区域未就绪就补接村庄");
+        state = ReadinessState.READY;
+        onServerTick(server);
+        onServerTick(server);
+        check(calls.equals(java.util.List.of("rivers", "villages")) && !exclusive, "补接重复或提前派发");
+        check(wallStatus(server, false).contains("补接两侧村庄"), "未显示补接阶段");
+        wallStatus(server, true);
+        check(!valid.get().getAsBoolean(), "取消后仍允许旧任务发布");
+        villages.complete(null);
+        onServerTick(server);
+        check(!exclusive && !hasPendingQueue(server), "已取消的任务被重新唤起");
+        queueList(server, server.level, ChunkListType.WALL, chunks);
+        onServerTick(server);
+        check(exclusive && calls.size() == 4, "走廊未能完成交接");
+        Object task = ChunkyProvider.active(WORLD);
+        ChunkyProvider.clear();
+        onTaskFinished(task, 0);
+        RoadWeaverApi.provider = null;
+        System.out.println("PASS corridor: river, readiness, village links, cancellation, dispatch");
+    }
+
     private static void checkMenu(MinecraftServer server) throws Exception {
         state = ReadinessState.BLOCKED;
         check(intercept(null, server, server.level, WORLD, 0, 0, "manual", 32, 0), "默认预生成未进入预检");
         check(Files.readString(server.save.resolve(QUEUE)).contains("shape=circle"), "默认形状不是圆形");
-        check(menuTask(server).total() == 6, "圆形选区预检范围异常");
+        // Chunky 1.4.23 用 65 区块直径，(32,-1) 和 (-1,32) 的中心也在圆内。
+        check(menuTask(server).total() == 8, "漏掉原生圆形最外围的两个区域");
+        String circle = Files.readString(server.save.resolve(QUEUE));
+        check(circle.contains("1,-1") && circle.contains("-1,1"), "圆周相邻区域漏检");
         cancelFromMenu(server, menuTask(server).id());
         // 模拟弯折的长城群系，沿两个直角边覆盖 17 个区域，中间的 64 个区域不应申请。
         var wall = new java.util.LinkedHashSet<Long>();
@@ -231,9 +291,14 @@ public final class SelectionSessionCheck {
         check(exclusive && wallStatus(server, false).contains("2/3"), "长城选区重开后未恢复");
         check(ChunkListTask.started == 1, "长城选区重复派发");
         check(server.level.requests == requests + 2 && server.level.dispatched == dispatched + 2, "恢复后重复申请或登记相同区域");
-        wallStatus(server, true);
-        check(ChunkListTask.stopped && !exclusive && !hasPendingQueue(server), "长城任务未独立取消");
+        Object task = ChunkyProvider.active(WORLD);
+        check(wallStatus(server, true).contains("正在停止"), "长城命令把排空误报为停止");
+        check(ChunkListTask.stopped && exclusive && hasPendingQueue(server), "长城任务提前释放独占");
         ChunkyProvider.clear();
+        onServerTick(server);
+        check(exclusive && hasPendingQueue(server), "原生任务移出注册表后仍需等待结束回调");
+        onTaskFinished(task, 0);
+        check(!exclusive && !hasPendingQueue(server) && Files.notExists(path), "长城回调未清理选区");
     }
 
     private static void checkLines(MinecraftServer server) throws Exception {
@@ -271,9 +336,19 @@ public final class SelectionSessionCheck {
         check(server.level.dispatched - dispatched == 15, "斜线误预检整个外接矩形或漏区");
         check(lineStatus(server, false).contains("圣名之城已检查 2/" + diagonal.length), "直线恢复后丢失目标或总数");
         check(!hasPendingStartupQueue(server, WORLD), "直线任务被计作自动开局");
+        Object task = ChunkyProvider.active(WORLD);
         lineStatus(server, true);
-        check(ChunkListTask.stopped && !exclusive && !hasPendingQueue(server) && Files.notExists(path), "取消未释放直线选区");
+        check(ChunkListTask.stopped && exclusive && hasPendingQueue(server), "直线取消提前释放独占");
+        check(lineStatus(server, false).contains("正在停止"), "取消后仍显示正在生成");
         ChunkyProvider.clear();
+        try {
+            queueList(server, server.level, ChunkListType.WALL, chunks);
+            throw new AssertionError("直线尚在排空时不应启动下一个选区");
+        } catch (IllegalStateException expected) {
+            check(exclusive && hasPendingQueue(server), "新请求破坏尚未结束的直线");
+        }
+        onTaskFinished(task, 0);
+        check(!exclusive && !hasPendingQueue(server) && Files.notExists(path), "直线结束回调未交还独占");
     }
 
     private static void checkReselection(MinecraftServer server) {
@@ -314,6 +389,9 @@ final class ChunkListTask {
     static int startedCount;
     static boolean stopped;
     static boolean failStart;
+    static CompletableFuture<long[]> restoreChunks(String name, int count) {
+        return CompletableFuture.failedFuture(new AssertionError("新任务应直接复用选区"));
+    }
     static String write(Path path, ChunkListType type, long[] chunks) {
         return type.prefix + "00000000-0000-0000-0000-000000000001";
     }

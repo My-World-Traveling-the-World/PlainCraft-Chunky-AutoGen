@@ -11,7 +11,7 @@
 | `/plaincraftchunktime` | Chunky AutoGen 内置 `ChunkyTimeFreeze` | 控制预生成期间的昼夜循环。 |
 | `/vss chunky` | VSS 自有队列 | 为远景生成真实区块列，受 VSS 的 `enableChunkGeneration` 控制，单独查询进度。 |
 
-AutoGen 通过 `PlanningReadinessApi` 向道路请求选区就绪。长城提供已发布的群系区块，巨构直线使用当前位置和目标中心。相邻区域道路合并与河流分区取点由 RoadWeaver 执行。具体覆盖规则见[配置与命令指南](../guide/configuration.md#道路和河流会规划到哪里)。
+AutoGen 通过 `PlanningReadinessApi` 向道路请求选区就绪。长城提供已发布的群系区块，巨构直线使用当前位置和目标中心。道路后端支持 `CorridorPlanning` 时，先按清单预热河网，再逐区检查道路，最后复核两侧村庄。每个阶段跨刻收取异步结果，完成后交给原生任务。具体覆盖规则见[配置与命令指南](../guide/configuration.md#道路和河流会规划到哪里)。
 
 ## 协同架构图
 
