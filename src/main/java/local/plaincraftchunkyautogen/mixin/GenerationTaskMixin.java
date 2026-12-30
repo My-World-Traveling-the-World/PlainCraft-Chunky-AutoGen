@@ -4,7 +4,9 @@ import com.llamalad7.mixinextras.sugar.Local;
 import java.util.Map;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import local.plaincraftchunkyautogen.AdaptiveChunkController;
 import local.plaincraftchunkyautogen.BenchmarkMetadata;
@@ -26,6 +28,7 @@ import local.plaincraftchunkyautogen.VoxyNewChunkIngestTracker;
 import local.plaincraftchunkyautogen.VoxySaveBackpressure;
 import org.popcraft.chunky.util.ChunkCoordinate;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
@@ -38,6 +41,16 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
    remap = false
 )
 public abstract class GenerationTaskMixin {
+   @Unique private volatile boolean plaincraft$stopping;
+   @Unique private boolean plaincraft$cancelledWait;
+   @Unique private boolean plaincraft$submitted;
+
+   // Chunky 1.4.23 的 stop 只写普通字段。发布停止信号，唤醒后不再等待下一个摄取额度。
+   @Inject(method = "stop(Z)V", at = @At("RETURN"), require = 1)
+   private void plaincraft$signalStop(boolean cancelled, CallbackInfo info) {
+      plaincraft$stopping = true;
+   }
+
    // 长城和巨构直线只补缺块，沿用原生状态检查和进度回调。
    @com.llamalad7.mixinextras.injector.ModifyExpressionValue(
       method = "run()V",
@@ -79,7 +92,7 @@ public abstract class GenerationTaskMixin {
       BenchmarkMetadata.logTask(this);
       MixinSelfAudit.log();
       BiomeOptimizerTelemetryBridge.reset();
-      VoxyInitialDrain.awaitBeforeChunky();
+      VoxyInitialDrain.awaitBeforeChunky(() -> plaincraft$stopping);
       AdaptiveChunkController.onTaskStart(this);
       TreePlacerTelemetry.onTaskStart();
       ChunkyTaskDrain.onTaskStart(this);
@@ -120,23 +133,40 @@ public abstract class GenerationTaskMixin {
       remap = false,
       require = 0
    )
-   private void plaincraft$adaptiveAcquire(Semaphore var1) throws InterruptedException {
-      long var2 = System.nanoTime();
-      boolean var4 = AdaptiveChunkController.awaitPermit(var1);
-      PipelineTelemetry.recordChunkyAdmission(System.nanoTime() - var2);
-
-      try {
-         long var5 = System.nanoTime();
-         var1.acquire();
-         PipelineTelemetry.recordChunkySemaphore(System.nanoTime() - var5);
-         ChunkyTaskDrain.onPermitAcquired(this);
-      } catch (InterruptedException var7) {
-         if (var4) {
-            AdaptiveChunkController.releasePermit();
+   private void plaincraft$adaptiveAcquire(Semaphore semaphore) throws InterruptedException {
+      long start = System.nanoTime();
+      boolean admitted = AdaptiveChunkController.awaitPermitUnlessStopped(() -> plaincraft$stopping);
+      PipelineTelemetry.recordChunkyAdmission(System.nanoTime() - start);
+      if (admitted) {
+         long waiting = System.nanoTime();
+         boolean acquired = false;
+         try {
+            while (!plaincraft$stopping) {
+               if (!semaphore.tryAcquire(10, TimeUnit.MILLISECONDS)) continue;
+               if (plaincraft$stopping) {
+                  semaphore.release();
+                  break;
+               }
+               acquired = true;
+               plaincraft$submitted = true;
+               PipelineTelemetry.recordChunkySemaphore(System.nanoTime() - waiting);
+               ChunkyTaskDrain.onPermitAcquired(this);
+               return;
+            }
+         } finally {
+            if (!acquired) AdaptiveChunkController.releasePermit();
          }
-
-         throw var7;
       }
+      // 利用原生 acquire 失败分支退出循环，保留后续排空、保存、移除和结束通知。
+      plaincraft$cancelledWait = true;
+      throw new InterruptedException("Chunky task stopped");
+   }
+
+   @Redirect(method = "run()V", at = @At(value = "INVOKE", target = "Ljava/lang/Thread;interrupt()V"), require = 1)
+   private void plaincraft$restoreRealInterrupt(Thread thread) {
+      // 单纯取消不能给线程设置中断位，否则 awaitTaskDrain 会提前退出。
+      if (!plaincraft$cancelledWait) thread.interrupt();
+      plaincraft$cancelledWait = false;
    }
 
    // 上游进度回调抛错时也要归还本次任务的在途额度。
@@ -149,13 +179,16 @@ public abstract class GenerationTaskMixin {
    private BiConsumer<Void, Throwable> plaincraft$chunkCallbackFinished(
       BiConsumer<Void, Throwable> finish, @Local ChunkCoordinate chunk
    ) {
+      Consumer<Object> complete = AdaptiveChunkController.chunkCompletion();
       return (result, failure) -> {
          try {
             finish.accept(result, failure);
          } finally {
-            ChunkyTaskDrain.onChunkCallbackFinished(this);
-            AdaptiveChunkController.releasePermit();
-            PipelineTelemetry.finishChunkFuture(chunk);
+            try {
+               complete.accept(chunk);
+            } finally {
+               ChunkyTaskDrain.onChunkCallbackFinished(this);
+            }
          }
       };
    }
@@ -171,6 +204,8 @@ public abstract class GenerationTaskMixin {
       require = 0
    )
    private void plaincraft$awaitFinalChunkCallbacks(CallbackInfo var1) {
+      // 首个许可之前取消时，本任务没有需要回交的区块。
+      if (plaincraft$stopping && !plaincraft$submitted) return;
       long var2 = System.nanoTime();
       ChunkyTaskDrain.awaitTaskDrain(this);
       HugeTreeRegionCoordinator.flushScanIndexes();
@@ -187,11 +222,15 @@ public abstract class GenerationTaskMixin {
       require = 0
    )
    private void plaincraft$taskFinished(CallbackInfo var1) {
-      ChunkyRoadAwareCoordinator.onTaskFinished(this, ChunkyTaskDrain.inFlight(this));
-      TreePlacerTelemetry.onTaskEnd();
-      BiomeOptimizerTelemetryBridge.log();
-      StartupCompletionCoordinator.onTaskFinished(this, ChunkyTaskDrain.inFlight(this));
-      ChunkyTaskDrain.onTaskEnd(this);
-      AdaptiveChunkController.onTaskEnd(this);
+      int callbacks = ChunkyTaskDrain.inFlight(this);
+      try {
+         TreePlacerTelemetry.onTaskEnd();
+         BiomeOptimizerTelemetryBridge.log();
+         StartupCompletionCoordinator.onTaskFinished(this, callbacks);
+      } finally {
+         ChunkyTaskDrain.onTaskEnd(this);
+         AdaptiveChunkController.onTaskEnd(this);
+         ChunkyRoadAwareCoordinator.onTaskFinished(this, callbacks);
+      }
    }
 }

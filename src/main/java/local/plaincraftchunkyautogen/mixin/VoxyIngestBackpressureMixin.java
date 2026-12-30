@@ -3,6 +3,8 @@ package local.plaincraftchunkyautogen.mixin;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.sugar.Share;
+import com.llamalad7.mixinextras.sugar.ref.LocalLongRef;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import local.plaincraftchunkyautogen.VoxyChunkyBackpressure;
 import local.plaincraftchunkyautogen.VoxyIngestBatchScheduler;
@@ -44,8 +46,15 @@ public abstract class VoxyIngestBackpressureMixin {
       remap = false,
       require = 0
    )
-   private void plaincraft$applyChunkyBackpressure(CallbackInfoReturnable<Boolean> var1) {
-      VoxyChunkyBackpressure.observeChunkyIngest(plaincraft$jobs, this::getTaskCount);
+   private void plaincraft$applyChunkyBackpressure(CallbackInfoReturnable<Boolean> result,
+                                                  @Share("submitted") LocalLongRef before) {
+      before.set(VoxyChunkyBackpressure.beginChunkyIngest(plaincraft$jobs, this::getTaskCount));
+   }
+
+   @Inject(method = "enqueueIngest", at = @At("RETURN"), remap = false, require = 0)
+   private void plaincraft$measureChunkyIngest(CallbackInfoReturnable<Boolean> result,
+                                               @Share("submitted") LocalLongRef before) {
+      if (before.get() >= 0) VoxyChunkyBackpressure.finishChunkyIngest(plaincraft$jobs, before.get());
    }
 
    @Redirect(

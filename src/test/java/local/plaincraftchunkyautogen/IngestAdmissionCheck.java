@@ -1,8 +1,10 @@
 package local.plaincraftchunkyautogen;
 
 import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -28,6 +30,8 @@ public final class IngestAdmissionCheck {
         if (!VoxyChunkyBackpressure.fitsWindow(0, 0, 128, 512, 2, 64, 0)) {
             throw new AssertionError("空队列至少能投递一个区块");
         }
+        checkSparseDeliveries();
+        checkCancelledAdmission();
         var oldOwner = new VoxyIngestProgress();
         var newOwner = new VoxyIngestProgress();
         AtomicInteger jobs = new AtomicInteger(77_069);
@@ -62,6 +66,77 @@ public final class IngestAdmissionCheck {
         checkSaveShutdown();
         checkJobTiming();
         System.out.println("PASS Chunky producer admission: pressure, drain, probe, replacement, shutdown");
+    }
+
+    private static void checkSparseDeliveries() {
+        var deliveries = new VoxyChunkyBackpressure.RecentDeliveries();
+        long now = 1;
+        for (int i = 0; i < 15; i++) {
+            now += 35_000_000;
+            deliveries.record(12, 136, now);
+            deliveries.drained(now);
+        }
+        window(false, 0, 15, deliveries.credit(2048, 136, 2, now));
+        deliveries.record(12, 136, now);
+        int credit = deliveries.credit(2048, 136, 2, now);
+        window(true, 0, 27, credit);
+        window(false, 0, 28, credit);
+        window(false, 100, 27, deliveries.credit(1948, 136, 2, now));
+        window(false, 800, 10, deliveries.credit(1248, 136, 2, now));
+        window(false, 0, 15, deliveries.credit(2048, 136, 2, now + 251_000_000));
+        deliveries.record(136, 136, now);
+        window(false, 0, 15, deliveries.credit(2048, 136, 2, now));
+        for (int i = 0; i < 16; i++) deliveries.record(12, 136, now);
+        window(false, 0, 15, deliveries.credit(2048, 136, 2, now));
+        deliveries.drained(now);
+        window(true, 0, 27, deliveries.credit(2048, 136, 2, now));
+        deliveries.reset();
+        window(false, 0, 15, deliveries.credit(2048, 136, 2, now));
+        System.out.println("PASS ingest window (2048/136, 2 workers): cold=15, sustained sparse=28, stale/heavy/no drain=15");
+    }
+
+    private static void checkCancelledAdmission() throws InterruptedException {
+        var owner = new VoxyIngestProgress();
+        var blocked = new CountDownLatch(1);
+        var stop = new AtomicBoolean();
+        var admitted = new AtomicReference<Boolean>();
+        AdaptiveChunkController.onTaskStart();
+        VoxyChunkyBackpressure.registerIngest(owner, () -> {
+            blocked.countDown();
+            return 77_069;
+        });
+        Thread worker = Thread.ofPlatform().daemon().start(() -> {
+            try {
+                admitted.set(AdaptiveChunkController.awaitPermitUnlessStopped(stop::get));
+            } catch (InterruptedException unexpected) {
+                throw new AssertionError(unexpected);
+            }
+        });
+        if (!blocked.await(2, TimeUnit.SECONDS)) throw new AssertionError("提交线程未进入回压等待");
+        stop.set(true);
+        worker.join(2000);
+        if (!Boolean.FALSE.equals(admitted.get())) throw new AssertionError("取消后仍在等待或投递了额外区块");
+        VoxyIngestBatchScheduler.shutdown(owner, 0);
+        if (!AdaptiveChunkController.awaitPermitUnlessStopped(() -> false)) throw new AssertionError("旧任务未取得额度");
+        var late = AdaptiveChunkController.chunkCompletion();
+        AdaptiveChunkController.onTaskEnd();
+        AdaptiveChunkController.onTaskStart();
+        int ceiling = AdaptiveChunkController.maximumWorkingCount();
+        for (int i = 0; i < ceiling; i++) {
+            if (!tryOnce()) throw new AssertionError("新任务缺失额度 " + i);
+        }
+        late.accept(null);
+        if (tryOnce()) throw new AssertionError("旧任务回调归还了新任务额度");
+        AdaptiveChunkController.releasePermit();
+        if (!tryOnce()) throw new AssertionError("当前任务无法重新申请刚归还的额度");
+        for (int i = 0; i < ceiling; i++) AdaptiveChunkController.releasePermit();
+        AdaptiveChunkController.onTaskEnd();
+        System.out.println("PASS stopped while waiting, late release isolated, hard ceiling=" + ceiling);
+    }
+
+    private static boolean tryOnce() throws InterruptedException {
+        var attempted = new AtomicBoolean();
+        return AdaptiveChunkController.awaitPermitUnlessStopped(() -> attempted.getAndSet(true));
     }
 
     private static void checkJobTiming() throws InterruptedException {

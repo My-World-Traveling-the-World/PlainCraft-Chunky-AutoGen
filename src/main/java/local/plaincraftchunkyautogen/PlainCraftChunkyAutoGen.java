@@ -259,9 +259,10 @@ public final class PlainCraftChunkyAutoGen implements ModInitializer {
    }
 
    private int cancelManualTask(CommandSourceStack var1) {
-      ChunkyRoadAwareCoordinator.cancelPending(var1.getServer());
-      execute(var1.getServer(), var1.getLevel(), "chunky cancel");
-      execute(var1.getServer(), var1.getLevel(), "chunky confirm");
+      if (!ChunkyRoadAwareCoordinator.requestCancellation(var1.getServer())) {
+         execute(var1.getServer(), var1.getLevel(), "chunky cancel");
+         execute(var1.getServer(), var1.getLevel(), "chunky confirm");
+      }
       currentStatus = PlainCraftChunkyAutoGen.Status.idle("已请求取消 Chunky 任务");
       var1.sendSuccess(() -> Component.literal("已请求取消当前 Chunky 任务。"), false);
       return 1;

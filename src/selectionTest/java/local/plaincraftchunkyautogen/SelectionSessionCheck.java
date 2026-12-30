@@ -154,8 +154,27 @@ public final class SelectionSessionCheck {
         Object task = ChunkyProvider.active(WORLD);
         ChunkyProvider.clear();
         onTaskFinished(task, 0);
+        var pending = new CompletableFuture<Void>();
+        RoadWeaverApi.provider = new CorridorPlanning() {
+            @Override public CompletableFuture<Void> prewarmCorridor(ServerLevel level, long[] area, BooleanSupplier current) {
+                valid.set(current);
+                return pending;
+            }
+
+            @Override public CompletableFuture<Void> connectCorridorVillages(ServerLevel level, long[] area,
+                                                                            boolean wall, BooleanSupplier current) {
+                throw new AssertionError("未完成河网时调用村庄复核");
+            }
+        };
+        queueList(server, server.level, ChunkListType.CITY, chunks);
         RoadWeaverApi.provider = null;
-        System.out.println("PASS corridor: river, readiness, village links, cancellation, dispatch");
+        onServerTick(server);
+        pending.complete(null);
+        onServerTick(server);
+        check(!valid.get().getAsBoolean() && menuTask(server).state() == MenuTask.State.FAILED
+                && !hasPendingQueue(server) && !exclusive && !preflight && ChunkyProvider.active(WORLD) == null,
+                "走廊后端卸载后跳过河流或村庄阶段派发");
+        System.out.println("PASS corridor: river, readiness, village links, cancellation, dispatch, backend detached");
     }
 
     private static void checkMenu(MinecraftServer server) throws Exception {
@@ -357,22 +376,42 @@ public final class SelectionSessionCheck {
         check(hasPendingStartupQueue(server, WORLD), "开局队列丢失");
         check(intercept(null, server, server.level, WORLD, 0, 0, "manual", 100, 4), "手动重选失败");
         check(!hasPendingStartupQueue(server, WORLD), "手动任务仍标为开局");
-        cancelPending(server);
+        check(requestCancellation(server), "协调预检被转发给原生取消命令");
         check(!preflight && !hasPendingQueue(server), "预检取消失败");
         state = ReadinessState.READY;
         submit(server);
         Object oldTask = ChunkyProvider.register(WORLD, false);
+        ChunkListTask.stopped = false;
+        check(requestCancellation(server) && ChunkListTask.stopped && exclusive, "注册后、run 前的取消漏停任务");
         onTaskStarted(oldTask);
         ChunkyProvider.clear();
         cancel(server, server.level);
+        int starts = server.starts;
+        submit(server);
+        var scheduler = new Object();
+        intercept(scheduler, server, server.level, WORLD, 0, 0, "startup", 128, 4);
+        check(StartupTaskScheduleState.consumeStartupDeferred(scheduler), "自动任务在排空期间抢占");
+        check(server.starts == starts && exclusive && hasPendingQueue(server), "排空期间重复启动或释放旧任务");
+        onTaskFinished(oldTask, 0);
+        check(!exclusive && !hasPendingQueue(server) && !requestCancellation(server), "排空后仍占用原生任务入口");
         submit(server);
         Object nextTask = ChunkyProvider.register(WORLD, false);
         onTaskStarted(nextTask);
         onTaskFinished(oldTask, 0);
-        check(exclusive && hasPendingQueue(server), "同半径重选被旧回调取消");
+        check(server.starts == starts + 1 && exclusive && hasPendingQueue(server), "同半径重选被旧回调取消");
         ChunkyProvider.clear();
         onTaskFinished(nextTask, 0);
         check(!preflight && !exclusive && !hasPendingQueue(server), "短任务未完成交接");
+        submit(server);
+        ChunkListTask.stopped = false;
+        cancelFromMenu(server, menuTask(server).id());
+        check(hasPendingQueue(server) && !ChunkListTask.stopped, "派发待登记时丢失任务身份");
+        Object delayed = ChunkyProvider.register(WORLD, false);
+        onTaskStarted(delayed);
+        check(exclusive && ChunkListTask.stopped, "迟到登记没有被取消");
+        ChunkyProvider.clear();
+        onTaskFinished(delayed, 0);
+        check(!preflight && !exclusive && !hasPendingQueue(server), "迟到登记未完成交接");
     }
 
     private static void submit(MinecraftServer server) {

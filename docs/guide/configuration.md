@@ -87,7 +87,7 @@
 | `/chunky wall status` | 2 | 显示预检区域或已检查区块数 |
 | `/chunky wall cancel` | 2 | 取消当前长城选区，保留已生成的地形 |
 | `/plaincraftchunky start <radiusChunks> <workingCount>` | 权限等级 2 的玩家 | 以玩家当前位置为圆心申请预生成，半径 `1..8192` 区块，菜单传入 `0` 使用服务端自动并发 |
-| `/plaincraftchunky cancel` | 权限等级 2 | 执行 `chunky cancel` 与 `chunky confirm` 并重置状态 |
+| `/plaincraftchunky cancel` | 权限等级 2 | 撤回当前选区预检或停止对应的生成任务，等待在途区块完成。没有协调选区时交由原生 Chunky 取消 |
 | `/plaincraftchunky enable` / `disable` | 权限等级 2 | 动态开启/关闭自动预生成调度 |
 | `/plaincraftchunky status` | 权限等级 2 | 查看当前自动任务与调度摘要 |
 | `/plaincraftchunktime status` | 默认 | 查看昼夜规则、自动冻结开关与当前 Chunky 任务状态 |

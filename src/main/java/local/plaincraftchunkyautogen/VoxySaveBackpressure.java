@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 
 public final class VoxySaveBackpressure {
@@ -86,6 +87,10 @@ public final class VoxySaveBackpressure {
    }
 
    public static void awaitInitialDrain() {
+      awaitInitialDrain(() -> false);
+   }
+
+   static void awaitInitialDrain(BooleanSupplier stopping) {
       if (SETTINGS.enabled) {
          IntSupplier var0 = backlogSupplier;
          if (var0 != null) {
@@ -101,7 +106,7 @@ public final class VoxySaveBackpressure {
                         + " before starting Chunky timing."
                   );
 
-               while (var1 > SETTINGS.resumeWatermarkSections) {
+               while (var1 > SETTINGS.resumeWatermarkSections && !stopping.getAsBoolean()) {
                   if (Thread.interrupted()) {
                      Thread.currentThread().interrupt();
                      return;

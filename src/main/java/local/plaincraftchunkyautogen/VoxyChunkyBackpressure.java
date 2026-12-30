@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 
 public final class VoxyChunkyBackpressure {
@@ -20,6 +21,10 @@ public final class VoxyChunkyBackpressure {
    private static long previousCompleted;
    private static int consumedPerTick;
    private static int previousRate;
+   private static final RecentDeliveries DELIVERIES = new RecentDeliveries();
+   private static long measuredChunks;
+   private static long measuredSections;
+   private static int peakSparseCredit;
    private static volatile IntSupplier backlogSupplier;
    private static volatile int currentBacklog;
    private static volatile int previousBacklog;
@@ -82,6 +87,10 @@ public final class VoxyChunkyBackpressure {
    }
 
    public static void awaitInitialDrain() {
+      awaitInitialDrain(() -> false);
+   }
+
+   static void awaitInitialDrain(BooleanSupplier stopping) {
       if (SETTINGS.enabled) {
          IntSupplier var0 = backlogSupplier;
          if (var0 != null) {
@@ -97,7 +106,7 @@ public final class VoxyChunkyBackpressure {
                         + " before starting Chunky timing."
                   );
 
-               while (var1 > SETTINGS.resumeWatermarkSections) {
+               while (var1 > SETTINGS.resumeWatermarkSections && !stopping.getAsBoolean()) {
                   if (Thread.interrupted()) {
                      Thread.currentThread().interrupt();
                      return;
@@ -117,9 +126,29 @@ public final class VoxyChunkyBackpressure {
    }
 
    /** 已生成的区块在服务端线程交给 Voxy。此处只登记队列，既不丢区块也不等待空位。 */
-   public static void observeChunkyIngest(VoxyIngestProgress owner, IntSupplier jobs) {
-      if (!SETTINGS.enabled || !isChunkyIngestCall()) return;
+   public static long beginChunkyIngest(VoxyIngestProgress owner, IntSupplier jobs) {
+      if (!SETTINGS.enabled || !isChunkyIngestCall()) return -1L;
       registerIngest(owner, jobs);
+      return owner.submitted();
+   }
+
+   public static void observeChunkyIngest(VoxyIngestProgress owner, IntSupplier jobs) {
+      beginChunkyIngest(owner, jobs);
+   }
+
+   /** 只计入本次 enqueueIngest 真正追加的节。同期其他提交最多让估计偏保守。 */
+   public static synchronized void finishChunkyIngest(VoxyIngestProgress owner, long before) {
+      if (before < 0 || owner != ingestOwner || owner.closed()) return;
+      long sections = owner.submitted() - before;
+      measuredChunks++;
+      measuredSections += sections;
+      DELIVERIES.record(sections, SETTINGS.estimatedSectionsPerChunk, System.nanoTime());
+   }
+
+   static synchronized void logDeliveries() {
+      if (measuredChunks == 0) return;
+      DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Voxy 区块回交 chunks=%d sections=%d peakSparseCredit=%d",
+         measuredChunks, measuredSections, peakSparseCredit);
    }
 
    static synchronized void registerIngest(VoxyIngestProgress owner, IntSupplier jobs) {
@@ -137,12 +166,16 @@ public final class VoxyChunkyBackpressure {
       resetSamples();
    }
 
-   private static void resetSamples() {
+   static synchronized void resetSamples() {
       currentBacklog = 0;
       previousBacklog = 0;
       previousBacklogNanos = 0L;
       consumedPerTick = 0;
       previousRate = 0;
+      DELIVERIES.reset();
+      measuredChunks = 0;
+      measuredSections = 0;
+      peakSparseCredit = 0;
       backlogSlopePerSecond = 0.0;
       suspendedSince = 0L;
    }
@@ -154,12 +187,17 @@ public final class VoxyChunkyBackpressure {
       int unit = settings.estimatedSectionsPerChunk;
       long room = (long) settings.sectionCreditLimit - backlog;
       boolean full = backlog > 0 && (backlog >= settings.highWatermarkSections || room < unit);
+      if (full || backlog > settings.resumeWatermarkSections || VoxySaveBackpressure.pressureRatio() >= 1.0) {
+         DELIVERIES.reset();
+      }
       if (!full && (suspendedSince == 0L || backlog <= settings.resumeWatermarkSections)) {
          suspendedSince = 0L;
          int drain = drainCredit(previousRate, consumedPerTick, now - previousBacklogNanos,
             settings.sectionCreditLimit);
+         int sparse = DELIVERIES.credit(room, unit, settings.ingestParallelism, now);
+         peakSparseCredit = Math.max(peakSparseCredit, sparse);
          return fitsWindow(backlog, inFlight, room, unit, settings.ingestParallelism,
-            settings.resumeWatermarkSections, drain);
+            settings.resumeWatermarkSections, Math.max(drain, sparse));
       }
       if (suspendedSince == 0L) {
          suspendedSince = now;
@@ -187,6 +225,43 @@ public final class VoxyChunkyBackpressure {
       long reserved = Math.min(deliveries, parallelism) * unit;
       long credit = backlog <= resume ? drain : 0L;
       return room >= reserved && room + credit >= deliveries * unit;
+   }
+
+   /** 连续一批轻量区块才降低远期预留。近期并行回交保留全额，其余每块至少保留一半。 */
+   static final class RecentDeliveries {
+      private static final int REQUIRED_CHUNKS = 16;
+      private int lightChunks;
+      private long lastChunkNanos;
+      private long lastDrainNanos;
+
+      void reset() {
+         lightChunks = 0;
+         lastChunkNanos = 0;
+         lastDrainNanos = 0;
+      }
+
+      void record(long sections, int unit, long now) {
+         if (sections <= 0 || sections > unit / 4) {
+            reset();
+            return;
+         }
+         if (!fresh(lastChunkNanos, now)) lightChunks = 0;
+         lightChunks = Math.min(REQUIRED_CHUNKS, lightChunks + 1);
+         lastChunkNanos = now;
+      }
+
+      void drained(long now) {
+         lastDrainNanos = now;
+      }
+
+      int credit(long room, int unit, int parallelism, long now) {
+         if (lightChunks < REQUIRED_CHUNKS || !fresh(lastChunkNanos, now) || !fresh(lastDrainNanos, now)) return 0;
+         return (int) Math.max(0L, room - (long) parallelism * unit);
+      }
+
+      private boolean fresh(long sample, long now) {
+         return sample != 0 && now - sample >= 0 && now - sample <= BACKLOG_TREND_MAX_AGE_NANOS;
+      }
    }
 
    public static void awaitFinalDrain() {
@@ -268,6 +343,7 @@ public final class VoxyChunkyBackpressure {
          previousRate = consumedPerTick;
          consumedPerTick = previousBacklogNanos == 0L || interval <= 0 || interval > BACKLOG_TREND_MAX_AGE_NANOS ? 0
             : (int) Math.min(SETTINGS.sectionCreditLimit, (completed - previousCompleted) * BACKLOG_SAMPLE_INTERVAL_NANOS / interval);
+         if (consumedPerTick > 0) DELIVERIES.drained(now);
          previousCompleted = completed;
       }
       previousBacklog = sample.backlog;

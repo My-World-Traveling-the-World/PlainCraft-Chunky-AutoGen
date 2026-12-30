@@ -16,6 +16,8 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 public final class AdaptiveChunkController {
    private static final long COORDINATED_CARRY_TTL_NANOS = 30000000000L;
@@ -27,7 +29,6 @@ public final class AdaptiveChunkController {
    private static final AtomicLong MEMORY_GATE_ESCAPES = new AtomicLong();
    private static final AtomicInteger MEMORY_GATE_ESCAPE_CREDITS = new AtomicInteger();
    private static volatile AdaptiveChunkController.Settings SETTINGS = AdaptiveChunkController.Settings.load();
-   private static final AtomicInteger GLOBAL_IN_FLIGHT = new AtomicInteger();
    private static final Set<Thread> COMPLETION_WAITERS = ConcurrentHashMap.newKeySet();
    private static volatile AdmissionWaits waits = new AdmissionWaits();
    private static volatile int activeTasks;
@@ -457,6 +458,7 @@ public final class AdaptiveChunkController {
 
       if (activeTasks == 1) {
          waits = new AdmissionWaits();
+         VoxyChunkyBackpressure.resetSamples();
          long var2 = System.nanoTime();
          boolean var4 = turboModeActive();
          if (!var4) {
@@ -546,7 +548,8 @@ public final class AdaptiveChunkController {
       }
 
       if (activeTasks == 0) {
-         waits.log("end", GLOBAL_IN_FLIGHT.get());
+         waits.log("end");
+         VoxyChunkyBackpressure.logDeliveries();
          if (activeTaskCoordinated && coordinatedContinuationAllowed) {
             carriedWorkingCount = clamp(currentWorkingCount, SETTINGS.minimumWorkingCount, SETTINGS.maximumWorkingCount);
             carriedStartupRampWorkingCount = clamp(
@@ -585,7 +588,7 @@ public final class AdaptiveChunkController {
          lastStartupRampWaitLogNanos = 0L;
          startupRampAdvanceFloor = startupStartWorkingCount();
          taskBaselineFrameTimeNanos = 0.0;
-         GLOBAL_IN_FLIGHT.set(0);
+         waits.inFlight.set(0);
          activeTaskCoordinated = false;
          coordinatedContinuationAllowed = false;
          ACTIVE_TASK_DIMENSIONS.clear();
@@ -635,9 +638,13 @@ public final class AdaptiveChunkController {
       }
    }
 
-   public static boolean awaitPermit(Semaphore var0) throws InterruptedException {
+   public static boolean awaitPermit(Semaphore semaphore) throws InterruptedException {
+      return awaitPermitUnlessStopped(() -> false);
+   }
+
+   public static boolean awaitPermitUnlessStopped(BooleanSupplier stopping) throws InterruptedException {
       AdmissionWaits taskWaits = waits;
-      while (activeTasks > 0) {
+      while (activeTasks > 0 && taskWaits == waits && !stopping.getAsBoolean()) {
          VoxySaveBackpressure.refreshPressure();
          int ingestBacklog = VoxyChunkyBackpressure.currentBacklog();
          TaskMemoryTelemetry.maybeSamplePeriodic();
@@ -691,7 +698,7 @@ public final class AdaptiveChunkController {
             var1 = PlayerChunkPriorityGuard.limitWorkingCount(var1);
          }
 
-         int inFlight = GLOBAL_IN_FLIGHT.get();
+         int inFlight = taskWaits.inFlight.get();
          int floor = guaranteedWorkingCount(var1);
          AdmissionWaits.Reason reason;
          if (var4 && PlayerChunkPriorityGuard.shouldHoldNewAdmissions(inFlight)) {
@@ -702,7 +709,7 @@ public final class AdaptiveChunkController {
             reason = AdmissionWaits.Reason.INGEST;
          } else if (!ChunkyPressureTokenBucket.tryAcquire(inFlight, floor, var1, var25)) {
             reason = AdmissionWaits.Reason.RATE;
-         } else if (GLOBAL_IN_FLIGHT.compareAndSet(inFlight, inFlight + 1)) {
+         } else if (taskWaits.inFlight.compareAndSet(inFlight, inFlight + 1)) {
             taskWaits.admitted(inFlight + 1);
             return true;
          } else {
@@ -715,7 +722,7 @@ public final class AdaptiveChunkController {
    }
 
    static void logAdmissionWaits() {
-      waits.log("during", GLOBAL_IN_FLIGHT.get());
+      waits.log("during");
    }
 
    private static void parkForPermit(AdmissionWaits taskWaits, AdmissionWaits.Reason reason) throws InterruptedException {
@@ -732,9 +739,27 @@ public final class AdaptiveChunkController {
    }
 
    public static void releasePermit() {
+      releasePermit(waits);
+   }
+
+   public static Consumer<Object> chunkCompletion() {
+      return waits.completion;
+   }
+
+   static void finishChunk(AdmissionWaits owner, Object chunk) {
+      if (owner != waits) return;
+      try {
+         PipelineTelemetry.finishChunkFuture(chunk);
+      } finally {
+         releasePermit(owner);
+      }
+   }
+
+   private static void releasePermit(AdmissionWaits owner) {
       int var0;
-      while ((var0 = GLOBAL_IN_FLIGHT.get()) > 0) {
-         if (GLOBAL_IN_FLIGHT.compareAndSet(var0, var0 - 1)) {
+      while ((var0 = owner.inFlight.get()) > 0) {
+         if (owner.inFlight.compareAndSet(var0, var0 - 1)) {
+            if (owner != waits) return;
             ChunkyPressureTokenBucket.onCompletion();
 
             for (Thread var2 : COMPLETION_WAITERS) {
@@ -824,7 +849,7 @@ public final class AdaptiveChunkController {
                         var16.interacting(),
                         var16.players(),
                         var16.movingPlayers(),
-                        GLOBAL_IN_FLIGHT.get(),
+                        waits.inFlight.get(),
                         var14,
                         var10,
                         VoxyChunkyBackpressure.pressureRatio(),
@@ -1119,7 +1144,7 @@ public final class AdaptiveChunkController {
    }
 
    static int liveWorkingCountForGuardian() {
-      return Math.max(currentWorkingCount, GLOBAL_IN_FLIGHT.get());
+      return Math.max(currentWorkingCount, waits.inFlight.get());
    }
 
    private static void configurePressureGuardian() {
