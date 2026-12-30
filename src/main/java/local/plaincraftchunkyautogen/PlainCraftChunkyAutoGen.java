@@ -7,6 +7,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.tree.LiteralCommandNode;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
@@ -23,6 +24,7 @@ import java.util.Properties;
 import java.util.UUID;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.event.Event;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.ServerStarted;
@@ -30,6 +32,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -54,6 +57,7 @@ public final class PlainCraftChunkyAutoGen implements ModInitializer {
    @Override
    public void onInitialize() {
       activeInstance = this;
+      ChunkyMenuProtocol.register();
       // 以 RoadWeaver 标准 API 暴露本 mod 的负载状态（替代双向硬编码反射）。
       RoadWeaverLoadSignals.register();
       // 传送准入暂停是另一类语义（TELEPORT），单独注册一个 provider。
@@ -76,7 +80,10 @@ public final class PlainCraftChunkyAutoGen implements ModInitializer {
          ChunkyRoadAwareCoordinator.onServerStopping(server);
          StartupCompletionCoordinator.onServerStopping(server);
       });
-      CommandRegistrationCallback.EVENT.register((dispatcher, context, selection) -> {
+      // 在 Chunky 注册完毕后给现有根节点添加子命令，沿用它自己的权限判断。
+      var afterChunky = ResourceLocation.fromNamespaceAndPath("plaincraft-chunky-autogen", "after_chunky");
+      CommandRegistrationCallback.EVENT.addPhaseOrdering(Event.DEFAULT_PHASE, afterChunky);
+      CommandRegistrationCallback.EVENT.register(afterChunky, (dispatcher, context, selection) -> {
          registerManualCommands(dispatcher);
          if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("plaincraft_great_wall")) {
             WallChunkyTask.register(dispatcher);
@@ -134,6 +141,14 @@ public final class PlainCraftChunkyAutoGen implements ModInitializer {
          .then(Commands.literal("enable").executes(context -> setEnabled(context.getSource(), true)))
          .then(Commands.literal("disable").executes(context -> setEnabled(context.getSource(), false)))
          .then(Commands.literal("status").executes(context -> sendStatus(context.getSource()))));
+      LandmarkLineCommand.register(dispatcher);
+   }
+
+   static void registerChunkySubcommand(CommandDispatcher<CommandSourceStack> dispatcher,
+                                         LiteralCommandNode<CommandSourceStack> command) {
+      dispatcher.getRoot().getChild("plaincraftchunky").addChild(command);
+      var chunky = dispatcher.getRoot().getChild("chunky");
+      if (chunky != null && chunky.getChild(command.getName()) == null) chunky.addChild(command);
    }
 
    public static void reloadConfigFromDisk() {
@@ -227,6 +242,10 @@ public final class PlainCraftChunkyAutoGen implements ModInitializer {
          }
 
          ServerLevel var6 = var5.serverLevel();
+         if (ChunkyRoadAwareCoordinator.menuTask(var1.getServer()).active()) {
+            var1.sendFailure(Component.literal("已有 Chunky 任务，请等待完成或先取消。"));
+            return 0;
+         }
          String var7 = var6.dimension().location().toString();
          int var8 = Math.max(1, Math.min(8192, var2));
          int var9 = Math.max(0, Math.min(2048, var3));
@@ -340,6 +359,7 @@ public final class PlainCraftChunkyAutoGen implements ModInitializer {
       String var11 = formatCoordinate(var4);
       String var12 = formatCoordinate(var6);
       int var13 = Math.max(1, var9) * 16;
+      String shape = "manual".equals(var8) ? "circle" : this.config.shape;
       System.out
          .println(
             "[PlainCraft Chunky AutoGen] Scheduling Chunky task: world="
@@ -355,7 +375,7 @@ public final class PlainCraftChunkyAutoGen implements ModInitializer {
                + ", workingCount="
                + (var10 > 0 ? Integer.toString(var10) : "chunky-default")
                + ", shape="
-               + this.config.shape
+               + shape
                + ", pattern="
                + this.config.pattern
          );
@@ -372,7 +392,7 @@ public final class PlainCraftChunkyAutoGen implements ModInitializer {
       execute(var1, var2, "chunky world " + var3);
       execute(var1, var2, "chunky center " + var11 + " " + var12);
       execute(var1, var2, "chunky radius " + var13);
-      execute(var1, var2, "chunky shape " + this.config.shape);
+      execute(var1, var2, "chunky shape " + shape);
       execute(var1, var2, "chunky pattern " + this.config.pattern);
       ChunkyConcurrencyBudget.prepareNextTask(var8, var10, 30000L);
       execute(var1, var2, "chunky start");

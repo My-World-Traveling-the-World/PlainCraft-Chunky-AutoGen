@@ -38,6 +38,8 @@ public final class ChunkyRoadAwareCoordinator {
    private static boolean restorePending;
    private static long nextRestoreAttemptMillis;
    private static ChunkyRoadAwareCoordinator.Plan plan;
+   private static long nextPlanId;
+   private static MenuTask lastResult = MenuTask.IDLE;
    // Chunky 在 run 返回前就移除世界索引。保留本次派发的实例，才能识别取消后晚到的结束通知。
    private static Object activeChunkyTask;
    private static boolean awaitingTaskRegistration;
@@ -70,6 +72,7 @@ public final class ChunkyRoadAwareCoordinator {
       // 停服只解绑，未完成的选区留给原存档续接。用户已取消时才丢弃磁盘队列。
       if (plan != null && cancelRequested) deletePlan(plan.statePath);
       clearPlanLocked();
+      lastResult = MenuTask.IDLE;
       currentServer = null;
       restorePending = false;
       nextRestoreAttemptMillis = 0L;
@@ -77,36 +80,38 @@ public final class ChunkyRoadAwareCoordinator {
       lastProgressLogMillis = 0L;
    }
 
-   public static boolean intercept(Object var0, Object var1, Object var2, String var3, double var4, double var6, String var8, int var9, int var10) {
-      if (isOverworld(var3) && roadWeaverAvailable(var2)) {
-         synchronized (LOCK) {
-            if (var1 != currentServer) return true;
-            if (plan != null && plan.isWall()) return true;
-            if (plan != null) {
-               if (!cancelRequested && sameSelection(plan, var3, var4, var6, var9, var8)) return true;
-               cancelLocked(var1, var2);
-            }
-
-            plan = Plan.create(var1, var2, var3, var4, var6, var9, var8, var10);
-            restorePending = false;
-            cancelRequested = false;
-            savePlan(plan);
-            log("Chunky selection queued behind RoadWeaver readiness: " + plan.regions.size() + " regions.");
-            setRoadWeaverPreflight(true);
-            startWholeSelectionWhenReadyLocked(var1, var2);
+   public static boolean intercept(Object scheduler, Object server, Object level, String worldId,
+                                   double centerX, double centerZ, String phase, int radius, int workers) {
+      synchronized (LOCK) {
+         // 预检时原生任务还没登记。自动开局任务稍后重试，不能借用这次手动选区的完成回调。
+         if (server == currentServer && plan != null && plan.listType != null) {
+            if ("startup".equals(phase)) StartupTaskScheduleState.deferStartup(scheduler);
             return true;
          }
-      } else {
-         return false;
+         if (!isOverworld(worldId) || !roadWeaverAvailable(level)) return false;
+         if (server != currentServer) return true;
+         if (plan != null) {
+            if (!cancelRequested && sameSelection(plan, worldId, centerX, centerZ, radius, phase)) return true;
+            cancelLocked(server, level);
+         }
+
+         plan = Plan.create(server, level, worldId, centerX, centerZ, radius, phase, workers);
+         restorePending = false;
+         cancelRequested = false;
+         savePlan(plan);
+         log("Chunky selection queued behind RoadWeaver readiness: " + plan.regions.size() + " regions.");
+         setRoadWeaverPreflight(true);
+         startWholeSelectionWhenReadyLocked(server, level);
+         return true;
       }
    }
 
    /** 只申请走廊实际命中的 32×32 区域。外接范围仅用于 Chunky 的边界裁剪。 */
-   static String queueWall(Object server, Object level, long[] chunks) throws IOException {
+   static String queueList(Object server, Object level, ChunkListType type, long[] chunks) throws IOException {
       synchronized (LOCK) {
          if (server != currentServer || restorePending) throw new IllegalStateException("请等待存档恢复完成。");
          if (plan != null || !reflection().tasks().isEmpty()) throw new IllegalStateException("已有 Chunky 任务。");
-         if (chunks.length == 0) throw new IllegalStateException("长城尚未发布群系范围。");
+         if (chunks.length == 0) throw new IllegalStateException(type.label + "没有可预生成的区块。");
          Path path = planPath(server);
          if (path == null) throw new IOException("无法读取存档目录。");
          int minX = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
@@ -119,32 +124,92 @@ public final class ChunkyRoadAwareCoordinator {
             maxX = Math.max(x, maxX);
             minZ = Math.min(z, minZ);
             maxZ = Math.max(z, maxZ);
-            regions.add(new Region(Math.floorDiv(x, 32), Math.floorDiv(z, 32)));
+            regions.add(new Region(Math.floorDiv(x, REGION_CHUNKS), Math.floorDiv(z, REGION_CHUNKS)));
          }
-         String name = WallChunkyTask.write(path, chunks);
+         String name = ChunkListTask.write(path, type, chunks);
          int radius = Math.max(maxX - minX, maxZ - minZ) / 2 + 2;
          plan = new Plan("minecraft:overworld", (minX + maxX + 1) * 8.0, (minZ + maxZ + 1) * 8.0,
-               radius, "greatwall", 0, "square", name, server, path, level, new ArrayDeque<>(regions));
-         plan.wallChunks = chunks.length;
+               radius, type.phase, 0, "square", name, server, path, level, new ArrayDeque<>(regions));
+         plan.listChunks = chunks.length;
          cancelRequested = false;
          savePlan(plan);
          setRoadWeaverPreflight(true);
          if (level instanceof ServerLevel world) plan.checkReadiness(world);
-         return "长城选区共 " + chunks.length + " 个区块，正在预检 " + regions.size() + " 个区域，完整区块将跳过。";
+         return type.label + "选区共 " + chunks.length + " 个区块，正在预检 " + regions.size() + " 个区域，完整区块将跳过。";
       }
    }
 
    static String wallStatus(Object server, boolean cancel) {
       synchronized (LOCK) {
-         if (currentServer != server || plan == null || !plan.isWall()) return "当前没有长城预生成任务。";
-         if (cancel) {
-            cancelLocked(server, plan.level);
-            return "已取消长城预生成。";
-         }
-         if (activeChunkyTask == null) return "长城选区 " + plan.wallChunks + " 块，预检 " + plan.regions.size()
-               + " 个区域，等待 " + plan.waiting + " 个。";
-         return "长城已检查 " + WallChunkyTask.checked(activeChunkyTask) + "/" + plan.wallChunks + " 个区块。";
+         if (currentServer != server || plan == null || plan.listType != ChunkListType.WALL) return "当前没有长城预生成任务。";
+         return listStatusLocked(cancel);
       }
+   }
+
+   static String lineStatus(Object server, boolean cancel) {
+      synchronized (LOCK) {
+         if (currentServer != server || plan == null || plan.listType == null || plan.listType == ChunkListType.WALL) {
+            return "当前没有巨构直线预生成任务。";
+         }
+         return listStatusLocked(cancel);
+      }
+   }
+
+   /** 只在打开菜单时读取已有状态，不为显示进度重复申请道路或河流规划。 */
+   static MenuTask menuTask(Object server) {
+      synchronized (LOCK) {
+         if (currentServer != server) return MenuTask.IDLE;
+         if (plan == null) {
+            var tasks = reflection().tasks();
+            if (tasks.isEmpty()) return lastResult;
+            Object task = tasks.get("minecraft:overworld");
+            if (task == null) task = tasks.values().stream().findFirst().orElse(null);
+            if (task == null) return lastResult;
+            return ChunkListTask.progress(task, nativeId(task), "native");
+         }
+         if (activeChunkyTask != null) return ChunkListTask.progress(activeChunkyTask, plan.id, plan.phase);
+         int total = plan.regions.size();
+         return new MenuTask(plan.id, plan.phase, MenuTask.State.CHECKING, total - plan.pending.size(), total);
+      }
+   }
+
+   private static long nativeId(Object task) {
+      return -1L - Integer.toUnsignedLong(System.identityHashCode(task));
+   }
+
+   static void cancelFromMenu(Object server, long expectedId) {
+      synchronized (LOCK) {
+         if (server != currentServer || expectedId == 0) return;
+         if (plan != null) {
+            if (plan.id != expectedId) return;
+            if (activeChunkyTask == null) {
+               cancelLocked(server, plan.level);
+            } else if (reflection().tasks().get(plan.worldId) == activeChunkyTask) {
+               // 等原生 run 的结束回调交还独占许可，避免排空中误开下一项。
+               cancelRequested = true;
+               ChunkListTask.stop(activeChunkyTask);
+            }
+            return;
+         }
+         // 原生命令启动的任务也允许单独取消，不能把其他维度的任务一并停掉。
+         for (Object task : reflection().tasks().values()) {
+            if (nativeId(task) == expectedId) {
+               ChunkListTask.stop(task);
+               return;
+            }
+         }
+      }
+   }
+
+   private static String listStatusLocked(boolean cancel) {
+      String label = plan.listType.label;
+      if (cancel) {
+         cancelLocked(plan.server, plan.level);
+         return "已取消" + label + "预生成。";
+      }
+      if (activeChunkyTask == null) return label + "选区共 " + plan.listChunks + " 个区块，预检 " + plan.regions.size()
+            + " 个区域，等待 " + plan.waiting + " 个。";
+      return label + "已检查 " + ChunkListTask.checked(activeChunkyTask) + "/" + plan.listChunks + " 个区块。";
    }
 
    public static void onServerTick(Object server) {
@@ -178,7 +243,7 @@ public final class ChunkyRoadAwareCoordinator {
       restorePending = false;
       if (plan == null) return;
       Object task = plan.wholeTaskDispatched ? reflection().tasks().get(plan.worldId) : null;
-      if (plan.isWall() && task != null && !WallChunkyTask.matches(task, plan.pattern)) task = null;
+      if (plan.listType != null && task != null && !ChunkListTask.matches(task, plan.pattern)) task = null;
       if (task == null) {
          plan.wholeTaskDispatched = false;
          setRoadWeaverExclusive(false);
@@ -214,6 +279,9 @@ public final class ChunkyRoadAwareCoordinator {
          Plan finished = plan;
          boolean stopped = reflection().taskStopped(task);
          boolean cancelled = cancelRequested;
+         MenuTask progress = ChunkListTask.progress(task, finished.id, finished.phase);
+         lastResult = new MenuTask(finished.id, finished.phase,
+               stopped || cancelled ? MenuTask.State.STOPPED : MenuTask.State.DONE, progress.done(), progress.total());
          clearPlanLocked();
          // Chunky 的停服回调可能早于本模组执行，保留原档可恢复的派发记录。
          if (stopped && !cancelled && finished.server instanceof MinecraftServer server
@@ -297,13 +365,15 @@ public final class ChunkyRoadAwareCoordinator {
                      log("RoadWeaver readiness unavailable for " + plan.unavailable
                            + " regions after recheck. Continuing without marking them ready.");
                   }
-                  if (plan.isWall()) {
+                  if (plan.listType != null) {
                      Object task;
                      try {
-                        task = WallChunkyTask.start(plan.pattern, plan.centerX, plan.centerZ, plan.radiusChunks, plan.wallChunks);
+                        task = ChunkListTask.start(plan.pattern, plan.centerX, plan.centerZ, plan.radiusChunks, plan.listChunks);
                      } catch (RuntimeException failure) {
-                        log("长城预生成启动失败：" + failure);
+                        log(plan.listType.label + "预生成启动失败：" + failure);
+                        Plan failed = plan;
                         cancelLocked(var0, var1);
+                        lastResult = new MenuTask(failed.id, failed.phase, MenuTask.State.FAILED, 0, failed.listChunks);
                         return;
                      }
                      plan.wholeTaskDispatched = true;
@@ -382,9 +452,10 @@ public final class ChunkyRoadAwareCoordinator {
 
    private static void cancelLocked(Object var0, Object var1) {
       Path var2 = plan == null ? planPath(var0) : plan.statePath;
+      if (plan != null) lastResult = new MenuTask(plan.id, plan.phase, MenuTask.State.STOPPED, 0, 0);
       if (activeChunkyTask != null && reflection().tasks().get(plan.worldId) == activeChunkyTask) {
-         if (plan.isWall()) {
-            WallChunkyTask.stop(activeChunkyTask);
+         if (plan.listType != null) {
+            ChunkListTask.stop(activeChunkyTask);
          } else {
             execute(var0, var1, "chunky cancel");
             execute(var0, var1, "chunky confirm");
@@ -492,7 +563,7 @@ public final class ChunkyRoadAwareCoordinator {
          var1.setProperty("workingCount", Integer.toString(var0.workingCount));
          var1.setProperty("shape", var0.shape);
          var1.setProperty("pattern", var0.pattern);
-         if (var0.isWall()) var1.setProperty("wallChunks", Integer.toString(var0.wallChunks));
+         if (var0.listType != null) var1.setProperty(var0.countKey(), Integer.toString(var0.listChunks));
          var1.setProperty("dispatchMode", "whole-selection");
          var1.setProperty("completed", Integer.toString(var0.completed));
          var1.setProperty("wholeTaskDispatched", Boolean.toString(var0.wholeTaskDispatched));
@@ -566,10 +637,10 @@ public final class ChunkyRoadAwareCoordinator {
             server, path, level, new ArrayDeque<>(regions)
          );
          restored.completed = Integer.parseInt(stored.getProperty("completed", "0"));
-         if (restored.isWall()) {
-            restored.wallChunks = Integer.parseInt(stored.getProperty("wallChunks", "0"));
-            if (restored.wallChunks <= 0 || !restored.pattern.matches("plaincraft-wall-[a-f0-9-]{36}")) {
-               throw new IllegalArgumentException("长城选区记录无效");
+         if (restored.listType != null) {
+            restored.listChunks = Integer.parseInt(stored.getProperty(restored.countKey(), "0"));
+            if (restored.listChunks <= 0 || !restored.pattern.matches(restored.listType.prefix + "[a-f0-9-]{36}")) {
+               throw new IllegalArgumentException(restored.listType.label + "选区记录无效");
             }
          }
          restored.wholeTaskDispatched = Boolean.parseBoolean(stored.getProperty("wholeTaskDispatched", "false"));
@@ -637,11 +708,13 @@ public final class ChunkyRoadAwareCoordinator {
    }
 
    private static final class Plan {
+      private final long id = ++nextPlanId;
       private final String worldId;
       private final double centerX;
       private final double centerZ;
       private final int radiusChunks;
       private final String phase;
+      private final ChunkListType listType;
       private final int workingCount;
       private final String shape;
       private final String pattern;
@@ -652,7 +725,7 @@ public final class ChunkyRoadAwareCoordinator {
       private final Deque<Region> pending;
       private boolean firstCheck = true;
       private int completed;
-      private int wallChunks;
+      private int listChunks;
       private int waiting;
       private int unavailable;
       private boolean wholeTaskDispatched;
@@ -676,6 +749,7 @@ public final class ChunkyRoadAwareCoordinator {
          this.centerZ = var4;
          this.radiusChunks = var6;
          this.phase = var7;
+         this.listType = ChunkListType.forPhase(var7);
          this.workingCount = var8;
          this.shape = var9;
          this.pattern = var10;
@@ -714,7 +788,7 @@ public final class ChunkyRoadAwareCoordinator {
          int var14 = var11 - Math.max(1, var7);
          int var15 = var11 + Math.max(1, var7);
          Properties var16 = loadSettings();
-         String var17 = var16.getProperty("shape", "circle").trim().toLowerCase(Locale.ROOT);
+         String var17 = "manual".equals(var8) ? "circle" : var16.getProperty("shape", "circle").trim().toLowerCase(Locale.ROOT);
          String var18 = var16.getProperty("pattern", "region").trim().toLowerCase(Locale.ROOT);
          ArrayList var19 = new ArrayList();
 
@@ -747,8 +821,8 @@ public final class ChunkyRoadAwareCoordinator {
          );
       }
 
-      private boolean isWall() {
-         return "greatwall".equals(phase);
+      private String countKey() {
+         return listType == ChunkListType.WALL ? "wallChunks" : "lineChunks";
       }
 
       private boolean isStartup() {

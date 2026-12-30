@@ -50,10 +50,6 @@ public final class ManualChunkyAuthority {
       };
    }
 
-   public static int encodeLegacyWorkingCount(int var0) {
-      return 0;
-   }
-
    static String profileName(int var0) {
       return switch (normalizeProfile(var0)) {
          case 0 -> "auto";

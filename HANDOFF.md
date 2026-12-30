@@ -1,5 +1,25 @@
 # Chunky AutoGen 开发交接
 
+## 2026-12-30　0.7.49 四种选区菜单与长城统一命令
+
+- [x] `/chunky wall`、`/plaincraftchunky wall` 与 `/greatwall chunky` 共用启动、查询和取消逻辑。长城加载时才注册，保留 Chunky 已占用的同名子命令。原有长城群系选区及两条巨构直线共用预检和任务队列。
+- [x] JDK 21 严格离线全量构建 `build --rerun-tasks` 共 13 项执行通过，涵盖权限等级 0 至 4、长城可选、名称冲突、选区恢复与任务隔离。见本地 `build/verify-wall-alias.log`。
+- [x] 在 `_audit/Chunky菜单预览/Chunky预生成菜单.html` 制作独立交互稿。默认以当前位置为圆心，半径取本次配置样例 32。长城选择全部已发布群系，两处巨构取玩家至中心的直线，左右各 10 个区块。坐标、区块数量、阶段和进度使用示例数据。
+- [x] 按确认稿实现手动菜单，九张像素插画和图标随包发布。使用原有按键绑定和服务端自动并发。当前位置默认圆形，长城读取已发布的群系全集，黄金树及圣名之城按执行时的玩家区块直达目标中心。预检与生成分别读取服务端区域和区块计数，关闭窗口可继续，二次取消校验任务编号。
+- [x] 严格离线 `build --rerun-tasks` 用时 17 秒，13 个 Gradle 任务全部执行通过。新增按钮命令、五档 GUI 布局、网络编解码、旧页面取消与任务排空回归。本地 `build/verify-menu-release.log`。在 Fabric Loader 0.20.1 离线加载正式包与部署包，核对 Chunky 1.4.23、长城包共存时的原生及扩展命令，见 `build/command-knot/menu-deployed.log`。
+- [x] 离线弯折墙选区命中 17/81 个区域，长斜线选区命中 189/4,160 个区域。原生迭代器在模拟世界检查 62,301 块，跳过 31,151 块，提交 31,150 块，三类坐标表从第 1,234 项后恢复。道路和河流的额外搜索范围见[配置与命令指南](docs/guide/configuration.md)。
+- [x] 按 Fabric ID 备份并替换 WAYFARING 唯一启用的 AutoGen 0.7.48。新包 `plaincraft-chunky-autogen-0.7.49-chunky-runtime.jar` 共 767,611 字节，构建与客户端回读 SHA-256 均为 `764edf6fad7c4429b078c717e98863a915a8950e10595265d667a438399b3fb1`。
+- [ ] 实机核对字体与缩放、关闭再打开、跨区计数、四种目标和取消。评估长路跨多个区域时 `prewarmRegionStreamsAsync` 重扫整条路径的实际开销，结合 `requiredPlates` 和 `elapsedMs` 判断。
+
+## 2026-12-30　0.7.48 巨构直线预生成
+
+- [x] 在 Chunky 注册命令后接入 `/chunky line erdtree`、`city`、`status`、`cancel`，同步提供 `/plaincraftchunky line`。两套入口均检查权限等级 2。起点取主世界玩家区块，终点分别读取 `plaincraft_erdtree_sanctuary:bounds_v1` 和 `ac_nailong_1:bounds_v1` 发布的中心。两端按垂直截面收尾，宽 21 区块。
+- [x] 长城与巨构直线共用 Chunky 原生 CSV 任务。每类选区分文件保存，恢复时按类型和数量校验。只向现有串行预检申请实际命中区域。手动直线与长城互相隔离取消操作，自动开局任务在手动选区预检期间延后重试。
+- [x] JDK 21、Gradle 8.8 严格离线全量 `build --rerun-tasks` 共 13 项执行通过。负坐标横线 97 排共 2,037 块，斜线 `(-64,-64) → (64,64)` 命中 15 个区域。覆盖双向一致性、端点、预检、取消、存档恢复与命令权限，见本地 `build/verify-landmark-line.log`。
+- [x] 使用 WAYFARING 的 Chunky Fabric 1.4.23 与正式包离线回放，世界接口由测试替身提供。62,301 项逐项一致，模拟已有 31,151 块，仅请求余下 31,150 块。长城、黄金树、圣名之城的坐标表各自保存后从游标 1,234 续读成功。探针位于本地 `build/command-check/LineRuntimeCheck.java`。
+- [x] 已备份 0.7.47，替换 WAYFARING 唯一启用的 `plaincraft-chunky-autogen`。0.7.48 正式包 673,449 字节，构建和部署 SHA-256 均为 `bae5e6e5891ef67132189804106bd56ed1e2db06380423938cdfd097380774d2`。
+- [ ] 实机核对命令补全、目标中心、沿线扩区、进度和中途重进。隔离服保持暂停。
+
 ## 2026-12-29　Q44 Voxy 切换服务后的摄取回压
 
 - [x] `checkIngest` 将旧服务推到 768 节高水位，再切到空闲服务。修复前新服务立即读到 `1.0` 的压力比。在旧服务读取积压的途中切换，旧读数返回并关停旧服务后，新服务仍读到 `767/768`。反例见 `build/verify-voxy-pressure-before.log`。

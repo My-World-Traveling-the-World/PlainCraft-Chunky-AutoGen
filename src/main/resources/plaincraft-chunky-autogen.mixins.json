@@ -58,13 +58,11 @@
     "CreateWorldGameTabMixin",
     "MinecraftClientFrameMixin",
     "VoxyDedicatedThreadFloorMixin",
-    "ManualPresetMixin",
     "VoxyBackgroundRenderMixin",
     "ParticleFreezeMixin",
     "VoxyNodeRequestDedupMixin",
     "SodiumChunkBuilderPhaseMixin",
     "IntegratedServerPauseMixin",
-    "ManualChunkyProfileClientMixin",
     "AutomaticChunkyPresetMixin"
   ],
   "injectors": {

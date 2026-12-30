@@ -100,6 +100,10 @@ def selectionClasses = layout.buildDirectory.dir('selection-check/classes')
 def compileSelectionCheck = tasks.register('compileSelectionCheck', JavaCompile) {
     source fileTree('src/selectionTest/java') { include '**/*.java' }
     source file('src/main/java/local/plaincraftchunkyautogen/ChunkyRoadAwareCoordinator.java')
+    source file('src/main/java/local/plaincraftchunkyautogen/ChunkListType.java')
+    source file('src/main/java/local/plaincraftchunkyautogen/MenuTask.java')
+    source file('src/main/java/local/plaincraftchunkyautogen/ChunkCorridor.java')
+    source file('src/main/java/local/plaincraftchunkyautogen/StartupTaskScheduleState.java')
     classpath = roadContract
     destinationDirectory = selectionClasses
 }

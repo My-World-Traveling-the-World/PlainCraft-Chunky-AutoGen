@@ -10,7 +10,7 @@
 ![Fabric Loader](https://img.shields.io/badge/Fabric_Loader-%3E%3D0.16.0-DBD0B4?style=flat-square)
 ![Java](https://img.shields.io/badge/Java-21-ED8B00?style=flat-square)
 ![Mod ID](https://img.shields.io/badge/Mod_ID-plaincraft--chunky--autogen-4A90E2?style=flat-square)
-![Version](https://img.shields.io/badge/Version-0.7.47--chunky--runtime-7B68EE?style=flat-square)
+![Version](https://img.shields.io/badge/Version-0.7.49--chunky--runtime-7B68EE?style=flat-square)
 ![Environment](https://img.shields.io/badge/Environment-Client_%26_Server-2EA44F?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)
 [![GitHub Stars](https://img.shields.io/github/stars/My-World-Traveling-the-World/PlainCraft-Chunky-AutoGen?style=flat-square)](https://github.com/My-World-Traveling-the-World/PlainCraft-Chunky-AutoGen/stargazers)
@@ -30,7 +30,7 @@
 - **自适应并发与帧率/Tick 保护**：`AdaptiveChunkController` 结合客户端 FPS、服务端 MSPT、JVM 堆占用与窗口焦点动态调节 Chunky `workingCount` 与 OpenCL 并发；支持 ESC 暂停降帧加速与 Turbo 模式。
 - **Voxy 背压与线程调优**：监控 Voxy ingest/save 延迟与积压，动态调节后台线程地板与背压阈值，避免主线程/渲染线程脉冲卡顿。
 - **昼夜循环自动冻结（已合入 `ChunkyTimeFreeze`）**：通过 `ChunkyRuntimeApi.hasActiveTasks()` 轮询预生成任务状态，仅在原本开启 `doDaylightCycle` 时自动暂停昼夜循环，任务结束或异常退出恢复后自动归还；互斥替代旧独立包 `plaincraft_chunky_time_freeze`。
-- **手动控制界面与 Mod Menu 配置**：客户端默认按 **`P`** 键打开手动控制面板（`PlainCraftChunkyManualScreen`）；支持 Mod Menu + Cloth Config 图形配置页及 BossBar 进度条显示策略。
+- **手动预生成菜单**。默认按 **`P`** 打开，支持当前位置圆形、全部已发布长城群系、黄金树直线和圣名之城直线。预检显示就绪区域数，生成时显示已检查区块数及剩余数量。关闭菜单后任务继续运行。
 - **区块 NBT 快速压缩**：通过 `NbtIoFastCompressionMixin` 使用可配置的 zlib 压缩级别（默认 `1`，兼顾写入速度与体积）。
 - **巨树与地表 rule 编译优化**：内置巨树检测缓存、写批处理、区域索引、BWG `swamp_grass_block_delta` 配置修正及地表序列编译加速 Mixin。
 - **RoadWeaver 标准契约对接**：注册 `chunky-autogen` 与 `chunky-teleport` 两路 `RoadLoadSignals`，并通过 `ChunkyRuntime` 契约向 AutoTune 等消费者暴露 `hasActiveTasks()` / `reloadSettings()`，同时消费 `CruiseSignalsApi`。
@@ -52,7 +52,7 @@
 | --- | --- |
 | 运行端 | **客户端 & 服务端通用**（`environment: *`）；UI 与快捷键仅在客户端加载 |
 | Minecraft / Loader | Minecraft `1.21.1` / Fabric Loader `>=0.16.0`（构建目标 `0.19.3`）/ Java `21` |
-| 必需依赖（`depends`） | `roadweaver_api >=1`、`fabric-lifecycle-events-v1`、`chunky`、`plaincraft-lithostitched-biome-optimizer`、`c2me-opts-accel-opencl` |
+| 必需依赖（`depends`） | `roadweaver_api >=1`、`fabric-lifecycle-events-v1`、`fabric-networking-api-v1`、`chunky`、`plaincraft-lithostitched-biome-optimizer`、`c2me-opts-accel-opencl` |
 | 互斥冲突（`breaks`） | `plaincraft_chunky_time_freeze`（已合入本模组 `ChunkyTimeFreeze`） |
 | 建议配合（`suggests`） | `modmenu`、`cloth-config`、`voxy`、`voxyworldgenv2` |
 
@@ -60,8 +60,9 @@
 
 ## 常用命令与快捷键
 
-- **长城群系**。配套长城模组发布路线后，在主世界用 `/greatwall chunky` 沿墙预生成，用 `/greatwall chunky status` 看进度，用 `/greatwall chunky cancel` 取消。需要权限等级 2。
-- **客户端快捷键**：按 `P`（`key.plaincraft-chunky-autogen.open_manual_screen`，分类 `key.categories.plaincraft`）打开手动预生成控制界面。
+- **巨构直线预生成**。在主世界用 `/chunky line erdtree` 预生成到黄金树，用 `/chunky line city` 预生成到圣名之城。以执行时玩家所在区块和目标中心区块连线，左右各 10 个区块，含中线共 21 个区块宽。用 `/chunky line status` 查看进度，`/chunky line cancel` 只取消本次直线任务。需要权限等级 2。
+- **长城群系**。在主世界用 `/chunky wall` 预生成当前已发布的全部长城群系，用 `/chunky wall status` 查看进度，用 `/chunky wall cancel` 取消。需要权限等级 2。原来的 `/greatwall chunky` 同样可用。
+- **客户端快捷键**。默认键 `P`，已改键的客户端沿用玩家绑定。选择「当前位置」可以直接输入半径或使用 `−`、`+` 微调。其他三个目标从主世界的已发布布局读取范围。需要权限等级 2，联机请两端同时更新。
 - **预生成控制命令**（权限等级 2）
   - `/plaincraftchunky start <radiusChunks> <workingCount>`（需由玩家执行）
   - `/plaincraftchunky cancel`
@@ -72,7 +73,7 @@
   - `/plaincraftchunktime on` / `/plaincraftchunktime off`（权限等级 2）
   - `/plaincraftchunktime auto on` / `/plaincraftchunktime auto off`（权限等级 2）
 
-完整参数说明请阅读 [配置与命令指南](docs/guide/configuration.md)。
+操作、计数口径和道路与河流的规划范围见 [配置与命令指南](docs/guide/configuration.md)。
 
 ---
 

@@ -92,10 +92,72 @@ public final class SelectionSessionCheck {
         checkReselection(nextB);
         checkReadinessRetries(nextB);
         checkWall(nextB);
+        checkLines(nextB);
+        checkMenu(nextB);
+        CorridorCheck.run();
         onServerStopping(nextB);
         Files.delete(a.save);
         Files.delete(b.save);
         System.out.println("PASS Chunky queue session: idle, reselect, switch, late events, readiness retries, restore, cancel");
+    }
+
+    private static void checkMenu(MinecraftServer server) throws Exception {
+        state = ReadinessState.BLOCKED;
+        check(intercept(null, server, server.level, WORLD, 0, 0, "manual", 32, 0), "默认预生成未进入预检");
+        check(Files.readString(server.save.resolve(QUEUE)).contains("shape=circle"), "默认形状不是圆形");
+        check(menuTask(server).total() == 6, "圆形选区预检范围异常");
+        cancelFromMenu(server, menuTask(server).id());
+        // 模拟弯折的长城群系，沿两个直角边覆盖 17 个区域，中间的 64 个区域不应申请。
+        var wall = new java.util.LinkedHashSet<Long>();
+        for (int x = 0; x < 288; x++) {
+            for (int width = 0; width < 8; width++) {
+                wall.add(((long) width << 32) | x);
+                wall.add(((long) x << 32) | width);
+            }
+        }
+        int before = server.level.requests;
+        queueList(server, server.level, ChunkListType.WALL, wall.stream().mapToLong(Long::longValue).toArray());
+        MenuTask preview = menuTask(server);
+        check(preview.state() == MenuTask.State.CHECKING && preview.total() == 17 && preview.done() == 0, "长城预检范围错误");
+        for (int i = 0; i < 30; i++) menuTask(server);
+        check(server.level.requests - before == 17, "打开菜单重复申请或填满长城外接矩形");
+        cancelFromMenu(server, preview.id());
+        check(menuTask(server).state() == MenuTask.State.STOPPED && !preflight, "取消预检未生效");
+
+        state = ReadinessState.READY;
+        long[] chunks = ChunkCorridor.between(-1250, 800, 1250, -800);
+        before = server.level.requests;
+        queueList(server, server.level, ChunkListType.ERDTREE, chunks);
+        MenuTask line = menuTask(server);
+        var expected = new java.util.HashSet<Long>();
+        for (long key : chunks) {
+            int regionX = (int) key >> 5;
+            int regionZ = (int) (key >> 32) >> 5;
+            expected.add(Integer.toUnsignedLong(regionX) | ((long) regionZ << 32));
+        }
+        check(line.total() == expected.size() && line.done() == line.total()
+                && line.total() == server.level.requests - before, "长斜线预检区域扩张");
+        onServerTick(server);
+        cancelFromMenu(server, preview.id());
+        MenuTask running = menuTask(server);
+        check(running.state() == MenuTask.State.RUNNING && running.total() == chunks.length && running.done() == 2,
+                "未从预检切换至原生区块计数");
+        check(!ChunkListTask.stopped, "旧的取消请求误停新选区");
+        Object task = ChunkyProvider.active(WORLD);
+        cancelFromMenu(server, running.id());
+        check(ChunkListTask.stopped && exclusive, "取消后尚未排空便释放独占");
+        ChunkyProvider.clear();
+        onTaskFinished(task, 0);
+        check(!exclusive && menuTask(server).state() == MenuTask.State.STOPPED, "取消误报为完成");
+
+        queueList(server, server.level, ChunkListType.CITY, new long[] {1L, 2L});
+        onServerTick(server);
+        Object city = ChunkyProvider.active(WORLD);
+        ChunkyProvider.clear();
+        onTaskFinished(city, 0);
+        check(menuTask(server).state() == MenuTask.State.DONE && menuTask(server).percent() == 100, "任务完成计数错误");
+        System.out.println("PASS menu progress: L-wall=17/81 regions, long line=" + expected.size()
+                + " regions, chunks=" + chunks.length + ", stale cancel, drain, finish");
     }
 
     private static void checkReadinessRetries(MinecraftServer server) throws Exception {
@@ -145,16 +207,19 @@ public final class SelectionSessionCheck {
         Path path = server.save.resolve(QUEUE);
         long[] chunks = {-1L, -2L, 96L};
         state = ReadinessState.READY;
-        WallChunkyTask.failStart = true;
-        queueWall(server, server.level, chunks);
+        ChunkListTask.failStart = true;
+        queueList(server, server.level, ChunkListType.WALL, chunks);
         onServerTick(server);
         check(!hasPendingQueue(server) && !preflight && !exclusive && Files.notExists(path), "启动失败后未释放选区");
-        WallChunkyTask.failStart = false;
+        ChunkListTask.failStart = false;
         state = ReadinessState.IN_PROGRESS;
-        queueWall(server, server.level, chunks);
+        queueList(server, server.level, ChunkListType.WALL, chunks);
         onServerTick(server);
         check(preflight && !exclusive, "长城选区跳过道路预检");
         String saved = Files.readString(path);
+        check(saved.contains("wallChunks=3") && saved.contains("phase=greatwall"), "旧长城队列格式改变");
+        lineStatus(server, true);
+        check(hasPendingQueue(server), "直线命令误取消长城");
         check(saved.contains("regions=-1,-1;3,0"), "外接矩形或负坐标产生多余区域");
         onServerStopping(server);
         Files.writeString(path, saved.replace("regions=-1,-1;3,0", "regions=-1,-1;3,0;-1,-1"));
@@ -164,10 +229,50 @@ public final class SelectionSessionCheck {
         state = ReadinessState.READY;
         onServerTick(server);
         check(exclusive && wallStatus(server, false).contains("2/3"), "长城选区重开后未恢复");
-        check(WallChunkyTask.started == 1, "长城选区重复派发");
+        check(ChunkListTask.started == 1, "长城选区重复派发");
         check(server.level.requests == requests + 2 && server.level.dispatched == dispatched + 2, "恢复后重复申请或登记相同区域");
         wallStatus(server, true);
-        check(WallChunkyTask.stopped && !exclusive && !hasPendingQueue(server), "长城任务未独立取消");
+        check(ChunkListTask.stopped && !exclusive && !hasPendingQueue(server), "长城任务未独立取消");
+        ChunkyProvider.clear();
+    }
+
+    private static void checkLines(MinecraftServer server) throws Exception {
+        var path = server.save.resolve(QUEUE);
+        long[] chunks = ChunkCorridor.between(-31, 16, 65, 16);
+        state = ReadinessState.BLOCKED;
+        queueList(server, server.level, ChunkListType.ERDTREE, chunks);
+        onServerTick(server);
+        String saved = Files.readString(path);
+        check(saved.contains("regions=-1,0;0,0;1,0;2,0") && saved.contains("lineChunks=2037"), "直线区域或负坐标换算错误");
+        check(lineStatus(server, false).contains("黄金树") && preflight && !exclusive, "直线跳过预检");
+        var scheduler = new Object();
+        check(intercept(scheduler, server, server.level, WORLD, 0, 0, "startup", 128, 4), "开局任务抢占了直线预检");
+        check(StartupTaskScheduleState.consumeStartupDeferred(scheduler), "开局任务没有延期");
+        try {
+            queueList(server, server.level, ChunkListType.CITY, chunks);
+            throw new AssertionError("直线覆盖了进行中的选区");
+        } catch (IllegalStateException expected) {
+            check(Files.readString(path).equals(saved), "已有选区被改写");
+        }
+        wallStatus(server, true);
+        check(hasPendingQueue(server), "长城命令误取消直线");
+        lineStatus(server, true);
+        check(!preflight && !hasPendingQueue(server) && Files.notExists(path), "预检取消仍有残留");
+
+        long[] diagonal = ChunkCorridor.between(-64, -64, 64, 64);
+        queueList(server, server.level, ChunkListType.CITY, diagonal);
+        onServerStopping(server);
+        onServerStarted(server);
+        int dispatched = server.level.dispatched;
+        state = ReadinessState.READY;
+        onServerTick(server);
+        check(exclusive && ChunkListTask.started == 2 && ChunkListTask.startedCount == diagonal.length, "直线恢复后任务数量异常");
+        // 5 个对角区域，两侧各 5 个相邻区域。
+        check(server.level.dispatched - dispatched == 15, "斜线误预检整个外接矩形或漏区");
+        check(lineStatus(server, false).contains("圣名之城已检查 2/" + diagonal.length), "直线恢复后丢失目标或总数");
+        check(!hasPendingStartupQueue(server, WORLD), "直线任务被计作自动开局");
+        lineStatus(server, true);
+        check(ChunkListTask.stopped && !exclusive && !hasPendingQueue(server) && Files.notExists(path), "取消未释放直线选区");
         ChunkyProvider.clear();
     }
 
@@ -204,19 +309,26 @@ public final class SelectionSessionCheck {
     }
 }
 
-final class WallChunkyTask {
+final class ChunkListTask {
     static int started;
+    static int startedCount;
     static boolean stopped;
     static boolean failStart;
-    static String write(Path path, long[] chunks) { return "plaincraft-wall-00000000-0000-0000-0000-000000000001"; }
+    static String write(Path path, ChunkListType type, long[] chunks) {
+        return type.prefix + "00000000-0000-0000-0000-000000000001";
+    }
     static Object start(String name, double x, double z, int radius, int count) {
         if (failStart) throw new IllegalStateException("模拟坐标表不可用");
-        if (count != 3) throw new AssertionError("恢复后区块数量改变");
+        stopped = false;
+        startedCount = count;
         started++;
         return ChunkyProvider.register("minecraft:overworld", false);
     }
     static boolean matches(Object task, String name) { return true; }
     static long checked(Object task) { return 2; }
+    static MenuTask progress(Object task, long id, String phase) {
+        return new MenuTask(id, phase, MenuTask.State.RUNNING, checked(task), startedCount);
+    }
     static void stop(Object task) { stopped = true; }
 }
 

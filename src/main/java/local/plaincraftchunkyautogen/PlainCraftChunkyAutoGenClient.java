@@ -4,6 +4,7 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.EndTick;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 
@@ -12,6 +13,9 @@ public final class PlainCraftChunkyAutoGenClient implements ClientModInitializer
 
    @Override
    public void onInitializeClient() {
+      ClientPlayNetworking.registerGlobalReceiver(ChunkyMenuProtocol.Reply.TYPE, (reply, context) -> {
+         if (context.client().screen instanceof PlainCraftChunkyManualScreen menu) menu.receive(reply);
+      });
       openScreenKey = KeyBindingHelper.registerKeyBinding(new KeyMapping("key.plaincraft-chunky-autogen.open_manual_screen", 80, "key.categories.plaincraft"));
       ClientTickEvents.END_CLIENT_TICK.register((EndTick)var0 -> {
          while (openScreenKey.consumeClick()) {

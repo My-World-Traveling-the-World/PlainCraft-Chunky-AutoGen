@@ -7,6 +7,7 @@ public final class ChunkyProvider {
     private static final Chunky instance = new Chunky();
 
     public static Chunky get() { return instance; }
+    public static Object active(String world) { return instance.getGenerationTasks().get(world); }
     public static Object register(String world, boolean stopped) {
         GenerationTask task = new GenerationTask();
         task.stopped = stopped;

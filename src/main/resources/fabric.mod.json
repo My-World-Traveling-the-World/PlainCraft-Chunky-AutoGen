@@ -31,6 +31,7 @@
 		"roadweaver_api": ">=1",
     "fabricloader": ">=0.16.0",
     "fabric-lifecycle-events-v1": "*",
+    "fabric-networking-api-v1": "*",
     "chunky": "*",
     "minecraft": ">=1.21",
     "plaincraft-lithostitched-biome-optimizer": "*",
