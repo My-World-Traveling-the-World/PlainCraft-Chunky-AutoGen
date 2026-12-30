@@ -97,24 +97,45 @@ check.dependsOn(checkManualCommands)
 
 // 用独立的游戏与 Chunky 端口替身回放生产协调器，队列使用真实文件，替身不进入正式包。
 def selectionClasses = layout.buildDirectory.dir('selection-check/classes')
+def selectionSources = fileTree('src/main/java/local/plaincraftchunkyautogen') {
+    include 'ChunkyRoadAwareCoordinator.java', 'ChunkListType.java', 'InvalidChunkList.java',
+            'MenuTask.java', 'ChunkCorridor.java', 'StartupTaskScheduleState.java'
+}
+def selectionClasspath = roadContract + sourceSets.main.compileClasspath.filter { it.name.startsWith('fastutil-') }
 def compileSelectionCheck = tasks.register('compileSelectionCheck', JavaCompile) {
     source fileTree('src/selectionTest/java') { include '**/*.java' }
-    source file('src/main/java/local/plaincraftchunkyautogen/ChunkyRoadAwareCoordinator.java')
-    source file('src/main/java/local/plaincraftchunkyautogen/ChunkListType.java')
-    source file('src/main/java/local/plaincraftchunkyautogen/MenuTask.java')
-    source file('src/main/java/local/plaincraftchunkyautogen/ChunkCorridor.java')
-    source file('src/main/java/local/plaincraftchunkyautogen/StartupTaskScheduleState.java')
-    classpath = roadContract
+    source selectionSources
+    classpath = selectionClasspath
     destinationDirectory = selectionClasses
 }
 def checkSelection = tasks.register('checkSelection', JavaExec) {
     dependsOn compileSelectionCheck
-    classpath = files(selectionClasses) + roadContract
+    classpath = files(selectionClasses) + selectionClasspath
     mainClass = 'local.plaincraftchunkyautogen.SelectionSessionCheck'
     workingDir = layout.buildDirectory.dir('selection-check/run').get().asFile
     doFirst { workingDir.mkdirs() }
 }
 check.dependsOn(checkSelection)
+
+// 真实 Chunky 1.4.23 的 CSV 迭代器、任务保存和游标恢复，只替换游戏世界端口。
+def csvClasses = layout.buildDirectory.dir('csv-check/classes')
+def csvClasspath = selectionClasspath + files(compatCompilerInputs).builtBy(prepareCompat)
+def compileCsvCheck = tasks.register('compileCsvCheck', JavaCompile) {
+    source fileTree('src/selectionTest/java') { include 'net/**/*.java', '**/SelectionPorts.java' }
+    source selectionSources
+    source file('src/main/java/local/plaincraftchunkyautogen/ChunkListTask.java')
+    source fileTree('src/csvTest/java') { include '**/*.java' }
+    classpath = csvClasspath
+    destinationDirectory = csvClasses
+}
+def checkCsv = tasks.register('checkCsv', JavaExec) {
+    dependsOn compileCsvCheck
+    classpath = files(csvClasses) + csvClasspath
+    mainClass = 'local.plaincraftchunkyautogen.ChunkListRestoreCheck'
+    workingDir = layout.buildDirectory.dir('csv-check/run').get().asFile
+    doFirst { workingDir.mkdirs() }
+}
+check.dependsOn(checkCsv)
 
 // 已删除 —— processResources 本来就会把 src/main/resources 下的 fabric.mod.json /
 // *.mixins.json / *.accesswidener 打进产物，再手写一遍会撞

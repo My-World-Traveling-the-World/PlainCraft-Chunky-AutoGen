@@ -428,16 +428,18 @@ final class ChunkListTask {
     static int startedCount;
     static boolean stopped;
     static boolean failStart;
+    static long[] saved;
     static CompletableFuture<long[]> restoreChunks(String name, int count) {
-        return CompletableFuture.failedFuture(new AssertionError("新任务应直接复用选区"));
+        return CompletableFuture.completedFuture(saved.clone());
     }
     static String write(Path path, ChunkListType type, long[] chunks) {
-        return type.prefix + "00000000-0000-0000-0000-000000000001";
+        saved = chunks.clone();
+        return type.fileName(path);
     }
-    static Object start(String name, double x, double z, int radius, int count) {
+    static Object start(String name, double x, double z, int radius, long[] chunks) {
         if (failStart) throw new IllegalStateException("模拟坐标表不可用");
         stopped = false;
-        startedCount = count;
+        startedCount = chunks.length;
         started++;
         return ChunkyProvider.register("minecraft:overworld", false);
     }
@@ -447,28 +449,6 @@ final class ChunkListTask {
         return new MenuTask(id, phase, MenuTask.State.RUNNING, checked(task), startedCount);
     }
     static void stop(Object task) { stopped = true; }
-}
-
-final class PlainCraftChunkyAutoGen {
-    static Path startupStatePath(MinecraftServer server) {
-        server.pathLookups++;
-        return server.save.resolve("startup.properties");
-    }
-    static void execute(MinecraftServer server, ServerLevel level, String command) {
-        if (server.level != level) throw new AssertionError("跨存档派发");
-        if (command.equals("chunky start")) server.starts++;
-    }
-}
-
-final class AdaptiveChunkController {
-    static void allowCoordinatedContinuation(boolean active) {}
-    static void setRoadReadinessPreflightActive(boolean active) {}
-}
-
-final class ChunkyConcurrencyBudget {
-    static void prepareNextTask(String phase, int workers, long timeout) {}
-}
-
-final class StartupCompletionCoordinator {
-    static void completeCoordinatedStartup(Object server, String world) {}
+    static boolean paused(Object task) { return false; }
+    static boolean canContinueLegacy(Object task) { return true; }
 }

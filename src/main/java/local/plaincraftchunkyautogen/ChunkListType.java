@@ -1,5 +1,9 @@
 package local.plaincraftchunkyautogen;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.UUID;
+
 /** 坐标表任务各自持有存档标识，长城继续使用原来的文件名和阶段名。 */
 enum ChunkListType {
     WALL("greatwall", "长城", "plaincraft-wall-"),
@@ -21,5 +25,10 @@ enum ChunkListType {
             if (type.phase.equals(phase)) return type;
         }
         return null;
+    }
+
+    String fileName(Path statePath) {
+        String key = statePath.toAbsolutePath().normalize().toString();
+        return prefix + UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
     }
 }

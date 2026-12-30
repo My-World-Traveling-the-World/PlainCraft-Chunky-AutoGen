@@ -84,10 +84,16 @@ public abstract class GenerationTaskMixin {
    @Inject(
       method = {"run()V"},
       at = {@At("HEAD")},
+      cancellable = true,
       remap = false,
-      require = 0
+      require = 1
    )
    private void plaincraft$taskStarted(CallbackInfo var1) {
+      if (ChunkListTask.isManagedList(this) && !ChunkyRoadAwareCoordinator.allowListStart(this)) {
+         ChunkListTask.detach(this);
+         var1.cancel();
+         return;
+      }
       ChunkyRoadAwareCoordinator.onTaskStarted(this);
       BenchmarkMetadata.logTask(this);
       MixinSelfAudit.log();
