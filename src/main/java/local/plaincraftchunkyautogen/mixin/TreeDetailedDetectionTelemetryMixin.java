@@ -2,7 +2,6 @@ package local.plaincraftchunkyautogen.mixin;
 
 import java.nio.ByteBuffer;
 import java.util.List;
-import java.util.Map;
 import local.plaincraftchunkyautogen.DetailedDetectionRegionCache;
 import local.plaincraftchunkyautogen.DetailedDetectionStateIndex;
 import local.plaincraftchunkyautogen.HugeTreeConfigValueCache;
@@ -12,7 +11,6 @@ import local.plaincraftchunkyautogen.TreePlacerTelemetry;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LevelAccessor;
-import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
@@ -187,29 +185,4 @@ public abstract class TreeDetailedDetectionTelemetryMixin {
       return DetailedDetectionRegionCache.height(var0, var1, var2, var3, var4, var5, var6);
    }
 
-   @Redirect(
-      method = {"test"},
-      at = @At(
-         value = "INVOKE",
-         target = "Ltannyjung/tanshugetrees_core/game/GameUtils$Space;testChunkStatus(Lnet/minecraft/class_1936;Lnet/minecraft/class_1923;Ljava/lang/String;)Z"
-      ),
-      remap = false,
-      require = 0
-   )
-   private static boolean plaincraft$cachedChunkStatus(LevelAccessor var0, ChunkPos var1, String var2) {
-      return DetailedDetectionRegionCache.chunkStatus(var0, var1, var1.x, var1.z, var2);
-   }
-
-   @Redirect(
-      method = {"test"},
-      at = @At(
-         value = "INVOKE",
-         target = "Lnet/minecraft/class_2791;method_12179()Ljava/util/Map;"
-      ),
-      remap = false,
-      require = 0
-   )
-   private static Map plaincraft$blockingStructureReferences(ChunkAccess var0) {
-      return DetailedDetectionRegionCache.blockingStructureReferences(var0);
-   }
 }

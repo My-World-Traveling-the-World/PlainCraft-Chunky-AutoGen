@@ -1,6 +1,7 @@
 {
   "required": false,
   "package": "local.plaincraftchunkyautogen.mixin",
+  "plugin": "local.plaincraftchunkyautogen.ChunkyMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "GenerationTaskMixin",
@@ -32,6 +33,7 @@
     "TreeShapeDecodeCacheMixin",
     "TreePlacerTelemetryMixin",
     "TreeDetailedDetectionTelemetryMixin",
+    "TreeLegacyRegionReadsMixin",
     "TreePlacerBlueprintMixin",
     "StartupCompletionMixin",
     "StartupReadinessGateMixin",

@@ -10,7 +10,7 @@
 ![Fabric Loader](https://img.shields.io/badge/Fabric_Loader-%3E%3D0.16.0-DBD0B4?style=flat-square)
 ![Java](https://img.shields.io/badge/Java-21-ED8B00?style=flat-square)
 ![Mod ID](https://img.shields.io/badge/Mod_ID-plaincraft--chunky--autogen-4A90E2?style=flat-square)
-![Version](https://img.shields.io/badge/Version-0.7.50--chunky--runtime-7B68EE?style=flat-square)
+![Version](https://img.shields.io/badge/Version-0.7.53--chunky--runtime-7B68EE?style=flat-square)
 ![Environment](https://img.shields.io/badge/Environment-Client_%26_Server-2EA44F?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)
 [![GitHub Stars](https://img.shields.io/github/stars/My-World-Traveling-the-World/PlainCraft-Chunky-AutoGen?style=flat-square)](https://github.com/My-World-Traveling-the-World/PlainCraft-Chunky-AutoGen/stargazers)
@@ -26,6 +26,7 @@
 
 ### ✅ 已实现
 
+- **巨树区域读取兼容**。巨树自带区域读取补丁时，由巨树判断邻块状态并读取结构引用。AutoGen 继续负责精查计时、高度和状态缓存。早期巨树版本可沿用 AutoGen 的读取路径。
 - **自动与触发式 Chunky 预生成**：根据 `startupDelaySeconds`、玩家移动距离（`movementThresholdChunks`）和维度切换/远距离传送（`teleportAutoTaskEnabled`）自动创建并管理 Chunky 圆形/同心圆预生成任务，且每个存档仅执行一次开局任务（通过 `<world>/plaincraft-chunky-autogen-startup.properties` 标记）。
 - **自适应并发与帧率/Tick 保护**：`AdaptiveChunkController` 结合客户端 FPS、服务端 MSPT、JVM 堆占用与窗口焦点动态调节 Chunky `workingCount` 与 OpenCL 并发；支持 ESC 暂停降帧加速与 Turbo 模式。
 - **Voxy 背压与线程调优**：监控 Voxy ingest/save 延迟与积压，动态调节后台线程地板与背压阈值，避免主线程/渲染线程脉冲卡顿。

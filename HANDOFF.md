@@ -1,5 +1,13 @@
 # Chunky AutoGen 开发交接
 
+## 0.7.53　巨树精查兼容
+
+已部署到 WAYFARING。客户端回读 SHA-256 前 14 位 `70b336b486f187`，与构建产物相同。
+
+`TreeDetectionRegionMixin` 已接管两次区块状态查询和一次结构引用读取。将这两个旧重定向方法移到 `TreeLegacyRegionReadsMixin`，由 `ChunkyMixinPlugin` 按巨树包内的实际实现选择。保留 `TreeDetailedDetectionTelemetryMixin` 的入口、退出、缓存和计时。
+
+JDK 21 全量构建执行 15 项任务。用当前客户端的 Fabric Loader 离线加载巨树精查类，确认巨树的 `scanStatus`、`scanReferences` 和 AutoGen 的 `beginDetection` 同时生效，旧的两个重定向没有重复注入。走廊派发、河流与长城就绪等待、暂停恢复和取消检查通过。
+
 ## 0.7.52　任务 4　长城及巨构 CSV 与暂停游标的一致性
 
 - [x] 0.7.51 的原生 Chunky 1.4.23 回放保留游标 1，把原表 `[0,1,2,64]` 的第二项换为 32，Z 均为 0。恢复后向预检区域外的 `(32,0)` 发出请求，最终计数 4/4。乱序和重复表也被接纳。见本仓 `build/command-check/csv-before.log`。
