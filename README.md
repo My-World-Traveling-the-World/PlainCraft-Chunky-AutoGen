@@ -10,7 +10,7 @@
 ![Fabric Loader](https://img.shields.io/badge/Fabric_Loader-%3E%3D0.16.0-DBD0B4?style=flat-square)
 ![Java](https://img.shields.io/badge/Java-21-ED8B00?style=flat-square)
 ![Mod ID](https://img.shields.io/badge/Mod_ID-plaincraft--chunky--autogen-4A90E2?style=flat-square)
-![Version](https://img.shields.io/badge/Version-0.7.53--chunky--runtime-7B68EE?style=flat-square)
+![Version](https://img.shields.io/badge/Version-0.7.54--chunky--runtime-7B68EE?style=flat-square)
 ![Environment](https://img.shields.io/badge/Environment-Client_%26_Server-2EA44F?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)
 [![GitHub Stars](https://img.shields.io/github/stars/My-World-Traveling-the-World/PlainCraft-Chunky-AutoGen?style=flat-square)](https://github.com/My-World-Traveling-the-World/PlainCraft-Chunky-AutoGen/stargazers)

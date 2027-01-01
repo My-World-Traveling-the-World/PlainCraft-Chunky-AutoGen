@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicReference;
 /** 按本轮区块回交顺序重放。使用虚拟时钟测试超时，不在测试线程睡眠。 */
 public final class IngestAdmissionCheck {
     public static void main(String[] args) throws InterruptedException {
+        checkSpawnOpenClPermits();
         // 实测配置下，空队列也要给在途区块记账。消费恢复后可扩大窗口，高水位收回提前额度。
         window(true, 0, 14, 0);
         window(false, 0, 15, 0);
@@ -66,6 +67,20 @@ public final class IngestAdmissionCheck {
         checkSaveShutdown();
         checkJobTiming();
         System.out.println("PASS Chunky producer admission: pressure, drain, probe, replacement, shutdown");
+    }
+
+    private static void checkSpawnOpenClPermits() {
+        // 实测进档时，C2ME 实际容量是 4，调优程序已经把下次启动配置写成 16。
+        if (AdaptiveChunkController.filterOpenClAvailablePermits(4, 16) != 4) {
+            throw new AssertionError("没有 Chunky 任务时不能拦住出生点区块");
+        }
+        var first = new C2MEOpenCLQoS();
+        var second = new C2MEOpenCLQoS();
+        for (int available : new int[]{4, 3, 2, 1, 0, 1, 4}) {
+            if (second.filterAvailablePermits(16) != 16 || first.filterAvailablePermits(available) != available) {
+                throw new AssertionError("空闲限流器必须透传每个设备的实际可用名额 " + available);
+            }
+        }
     }
 
     private static void checkSparseDeliveries() {

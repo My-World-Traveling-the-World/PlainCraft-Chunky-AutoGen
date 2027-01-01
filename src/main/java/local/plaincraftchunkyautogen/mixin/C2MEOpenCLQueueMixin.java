@@ -5,6 +5,7 @@ import local.plaincraftchunkyautogen.C2MEOpenCLQoS;
 import local.plaincraftchunkyautogen.PipelineTelemetry;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
@@ -16,6 +17,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
    remap = false
 )
 public abstract class C2MEOpenCLQueueMixin {
+   @Unique private final C2MEOpenCLQoS plaincraft$queue = new C2MEOpenCLQoS();
+
    @Inject(
       method = {"borrowCommandQueue"},
       at = {@At("HEAD")},
@@ -46,7 +49,7 @@ public abstract class C2MEOpenCLQueueMixin {
       remap = false,
       require = 0
    )
-   private int plaincraft$applyAdaptiveQueueLimit(AtomicInteger var1) {
-      return C2MEOpenCLQoS.filterAvailablePermits(var1.get());
+   private int plaincraft$applyAdaptiveQueueLimit(AtomicInteger permits) {
+      return plaincraft$queue.filterAvailablePermits(permits.get());
    }
 }

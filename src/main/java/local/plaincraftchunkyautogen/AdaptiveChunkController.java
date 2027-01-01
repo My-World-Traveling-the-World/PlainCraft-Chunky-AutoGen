@@ -364,26 +364,23 @@ public final class AdaptiveChunkController {
       }
    }
 
-   public static int filterOpenClAvailablePermits(int var0, int var1) {
-      if (SETTINGS.openClAdaptiveEnabled && var0 > 0 && var1 > 1) {
-         long var2 = System.nanoTime();
-         openClBusyUntilNanos = var2 + SETTINGS.openClBusyGraceNanos;
-         int var4 = Math.max(1, Math.min(var1, SETTINGS.openClMaximumTasks));
-         int var5 = Math.max(1, Math.min(var4, SETTINGS.openClMinimumTasks));
-         int var6 = Math.max(0, var1 - var0);
-         if (turboModeActive()) {
-            currentOpenClLimit = var4;
-            return var6 < var4 ? var0 : 0;
-         } else if (activeTasks <= 0) {
-            int var8 = clamp(SETTINGS.openClInitialTasks, var5, var4);
-            return var6 < var8 ? var0 : 0;
-         } else {
-            int var7 = adjustedOpenClLimit(var2, var5, var4);
-            return var6 < var7 ? var0 : 0;
-         }
+   public static int filterOpenClAvailablePermits(int available, int capacity) {
+      if (!SETTINGS.openClAdaptiveEnabled || available <= 0 || capacity <= 1) return available;
+      long now = System.nanoTime();
+      openClBusyUntilNanos = now + SETTINGS.openClBusyGraceNanos;
+      if (activeTasks <= 0) return available;
+
+      int maximum = Math.min(capacity, SETTINGS.openClMaximumTasks);
+      int minimum = Math.min(maximum, SETTINGS.openClMinimumTasks);
+      int limit;
+      if (turboModeActive()) {
+         currentOpenClLimit = maximum;
+         limit = maximum;
       } else {
-         return var0;
+         limit = adjustedOpenClLimit(now, minimum, maximum);
       }
+      int inUse = capacity - available;
+      return inUse < limit ? available : 0;
    }
 
    public static synchronized void configureTask(int var0, String var1) {
