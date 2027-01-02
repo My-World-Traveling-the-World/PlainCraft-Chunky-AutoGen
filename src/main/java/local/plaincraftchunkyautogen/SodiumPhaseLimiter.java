@@ -1,62 +1,60 @@
 package local.plaincraftchunkyautogen;
 
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.locks.LockSupport;
 
 public final class SodiumPhaseLimiter {
-   private static final AtomicInteger ACTIVE = new AtomicInteger();
-   private static final AtomicInteger WAITING = new AtomicInteger();
+   private static final Object SLOTS = new Object();
+   private static volatile int active;
+   private static volatile int waiting;
    private static final AtomicInteger LAST_REPORTED_LIMIT = new AtomicInteger(-1);
-   private static final long PARK_NANOS = 200000L;
 
    private SodiumPhaseLimiter() {
    }
 
    public static void acquire() {
-      boolean var0 = false;
-
-      while (true) {
-         int var1 = ACTIVE.get();
-         int var2 = currentLimit();
-         if (var1 < var2 && ACTIVE.compareAndSet(var1, var1 + 1)) {
-            if (var0) {
-               WAITING.updateAndGet(var0x -> Math.max(0, var0x - 1));
+      boolean interrupted = false;
+      synchronized (SLOTS) {
+         while (active >= currentLimit()) {
+            waiting++;
+            try {
+               // A completion wakes one worker. Recheck periodically for a budget increase.
+               SLOTS.wait(25L);
+            } catch (InterruptedException e) {
+               interrupted = true;
+            } finally {
+               waiting--;
             }
-
-            return;
          }
-
-         if (!var0) {
-            WAITING.incrementAndGet();
-            var0 = true;
-         }
-
-         LockSupport.parkNanos(200000L);
+         active++;
       }
+      if (interrupted) Thread.currentThread().interrupt();
    }
 
    public static void release() {
-      ACTIVE.updateAndGet(var0 -> Math.max(0, var0 - 1));
+      synchronized (SLOTS) {
+         if (active > 0) active--;
+         if (waiting > 0) SLOTS.notify();
+      }
    }
 
    public static int activeCount() {
-      return ACTIVE.get();
+      return active;
    }
 
    public static int waitingCount() {
-      return WAITING.get();
+      return waiting;
    }
 
    public static int currentLimit() {
       int var0 = ThreeStageResourceCoordinator.sodiumActiveLimit();
-      int var1 = LAST_REPORTED_LIMIT.getAndSet(var0);
-      if (var1 != var0) {
+      int var1 = LAST_REPORTED_LIMIT.get();
+      if (var1 != var0 && LAST_REPORTED_LIMIT.compareAndSet(var1, var0)) {
          System.out
             .println(
                "[PlainCraft Chunky AutoGen] Sodium concurrency: active="
-                  + ACTIVE.get()
+                  + active
                   + ", waiting="
-                  + WAITING.get()
+                  + waiting
                   + ", limit="
                   + var0
                   + ", HyperSpeedStage="

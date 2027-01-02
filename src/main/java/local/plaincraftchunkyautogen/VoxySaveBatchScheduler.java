@@ -1,9 +1,8 @@
 package local.plaincraftchunkyautogen;
 
 import java.lang.reflect.Method;
-import java.util.Collections;
 import java.util.Map;
-import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -18,7 +17,7 @@ public final class VoxySaveBatchScheduler {
    private static final int MINIMUM_BATCH_SIZE = 4;
    private static final int MAXIMUM_BATCH_SIZE = 32;
    private static final long MAX_DELAY_MICROS = 1500L;
-   private static final Map<Object, VoxySaveBatchScheduler.State> STATES = Collections.synchronizedMap(new WeakHashMap<>());
+   private static final Map<Session, State> STATES = new ConcurrentHashMap<>();
    private static final ScheduledExecutorService FLUSHER = Executors.newSingleThreadScheduledExecutor(new VoxySaveBatchScheduler.DaemonFactory());
    private static final ExecutorService EMERGENCY_DRAINERS = Executors.newFixedThreadPool(4, new VoxySaveBatchScheduler.EmergencyDaemonFactory());
    private static final ThreadLocal<Boolean> DRAINING = ThreadLocal.withInitial(() -> false);
@@ -44,12 +43,10 @@ public final class VoxySaveBatchScheduler {
          return supplier == null && !closed;
       }
 
-      public void register(IntSupplier jobs) {
-         synchronized (STATES) {
-            if (!needsRegistration()) return;
-            supplier = jobs;
-            VoxySaveBackpressure.register(jobs);
-         }
+      public synchronized void register(IntSupplier jobs) {
+         if (!needsRegistration()) return;
+         supplier = jobs;
+         VoxySaveBackpressure.register(jobs);
       }
 
       public void runShutdown(Runnable shutdown) {
@@ -57,7 +54,7 @@ public final class VoxySaveBatchScheduler {
             flushOwner(this);
             shutdown.run();
          } finally {
-            synchronized (STATES) {
+            synchronized (this) {
                closed = true;
                State state = STATES.remove(this);
                if (state != null) {
@@ -71,12 +68,18 @@ public final class VoxySaveBatchScheduler {
       }
    }
 
-   public static void submit(Session session, Object service, Runnable processJob) {
-      State state;
-      synchronized (STATES) {
-         if (session.closed) return;
-         state = STATES.computeIfAbsent(session, key -> new State(session, service, processJob));
+   private static State stateFor(Session session, Object service, Runnable processJob) {
+      State state = STATES.get(session);
+      if (state != null) return state;
+      synchronized (session) {
+         if (session.closed) return null;
+         return STATES.computeIfAbsent(session, key -> new State(key, service, processJob));
       }
+   }
+
+   public static void submit(Session session, Object service, Runnable processJob) {
+      State state = stateFor(session, service, processJob);
+      if (state == null || session.closed) return;
       if (!accelerated()) {
          invokeExecute(service, 1);
       } else {
@@ -87,60 +90,42 @@ public final class VoxySaveBatchScheduler {
             FLUSHER.schedule(() -> {
                state.scheduled.set(false);
                flush(state);
-            }, 1500L, TimeUnit.MICROSECONDS);
+            }, MAX_DELAY_MICROS, TimeUnit.MICROSECONDS);
          }
 
          updateEmergencyWorkers(state);
       }
    }
 
-   public static int pending(Object var0) {
-      synchronized (STATES) {
-         VoxySaveBatchScheduler.State var2 = STATES.get(var0);
-         return var2 == null ? 0 : var2.pending.get();
-      }
+   public static int pending(Object owner) {
+      State state = owner == null ? null : STATES.get(owner);
+      return state == null ? 0 : state.pending.get();
    }
 
-   public static void flushOwner(Object var0) {
-      VoxySaveBatchScheduler.State var1;
-      synchronized (STATES) {
-         var1 = STATES.get(var0);
-      }
-
-      if (var1 != null) {
-         flush(var1);
-      }
+   public static void flushOwner(Object owner) {
+      State state = owner == null ? null : STATES.get(owner);
+      if (state != null) flush(state);
    }
 
-   public static void drainBatch(Object var0, Runnable var1) {
-      if (accelerated() && !DRAINING.get()) {
-         VoxySaveBatchScheduler.State var2;
-         synchronized (STATES) {
-            var2 = STATES.get(var0);
+   public static void drainBatch(Object owner, Runnable next) {
+      if (!accelerated() || DRAINING.get()) return;
+      State state = owner == null ? null : STATES.get(owner);
+      if (state == null) return;
+      DRAINING.set(true);
+      try {
+         int limit = batchSize(state.service);
+         for (int i = 1; i < limit && !state.session.closed && steal(state.service); i++) {
+            next.run();
          }
-
-         if (var2 != null) {
-            DRAINING.set(true);
-
-            try {
-               int var10 = batchSize(var2.service);
-
-               for (int var4 = 1; var4 < var10 && !var2.session.closed && steal(var2.service); var4++) {
-                  var1.run();
-               }
-            } finally {
-               DRAINING.remove();
-            }
-         }
+      } finally {
+         DRAINING.remove();
       }
    }
 
    public static void requestEmergencyDrain() {
       if (accelerated()) {
-         synchronized (STATES) {
-            for (VoxySaveBatchScheduler.State var2 : STATES.values()) {
-               updateEmergencyWorkers(var2);
-            }
+         for (State state : STATES.values()) {
+            updateEmergencyWorkers(state);
          }
       }
    }
@@ -196,7 +181,8 @@ public final class VoxySaveBatchScheduler {
    }
 
    private static boolean accelerated() {
-      return !AdaptiveChunkController.foregroundActivityForScheduling() && (initialDrainActive || AdaptiveChunkController.turboModeActive());
+      return (initialDrainActive || AdaptiveChunkController.turboModeActive() && AdaptiveChunkController.generationPriorityActive())
+         && !AdaptiveChunkController.foregroundActivityForScheduling();
    }
 
    private static void updateEmergencyWorkers(VoxySaveBatchScheduler.State var0) {
@@ -325,10 +311,11 @@ public final class VoxySaveBatchScheduler {
                int var4 = numJobs(var0);
                double var5 = SystemPressureMonitor.voxySaveLatencyMillis();
                double var7 = SystemPressureMonitor.cpuLoad();
+               boolean generation = AdaptiveChunkController.generationPriorityActive();
                int var9 = currentBatchSize;
-               if (var7 >= 0.94 || var5 >= 35.0) {
+               if ((!generation && var7 >= 0.94) || var5 >= 35.0) {
                   var9 -= 4;
-               } else if (var7 >= 0.86 || var5 >= 18.0) {
+               } else if ((!generation && var7 >= 0.86) || var5 >= 18.0) {
                   var9 -= 2;
                } else if (var4 >= 2048 && var5 < 12.0) {
                   var9 += 4;
@@ -336,7 +323,7 @@ public final class VoxySaveBatchScheduler {
                   var9 += 2;
                } else if (var4 < 64 && var9 > 12) {
                   var9--;
-               } else if (var4 >= 128 && var7 < 0.72 && var5 < 8.0) {
+               } else if (var4 >= 128 && (generation || var7 < 0.72) && var5 < 8.0) {
                   var9++;
                }
 

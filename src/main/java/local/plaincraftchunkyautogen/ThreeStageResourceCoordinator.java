@@ -37,8 +37,21 @@ public final class ThreeStageResourceCoordinator {
    }
 
    public static int sodiumActiveLimit() {
-      int var0 = phase != ThreeStageResourceCoordinator.Phase.NORMAL && phase != ThreeStageResourceCoordinator.Phase.FINAL_DRAIN ? 3 : 16;
-      return Math.max(1, Math.min(var0, HyperSpeedCruiseBridge.sodiumBuilderThreadLimit()));
+      int limit = phase == Phase.NORMAL || phase == Phase.FINAL_DRAIN
+            ? gameplayBuilders(Runtime.getRuntime().availableProcessors(),
+                  Integer.getInteger("plaincraft.autotune.framePressure", 0),
+                  Integer.getInteger("plaincraft.autotune.heapPressure", 0))
+            : 3;
+      return Math.max(1, Math.min(limit, HyperSpeedCruiseBridge.sodiumBuilderThreadLimit()));
+   }
+
+   static int gameplayBuilders(int processors, int frame, int heap) {
+      int limit = 16;
+      if (frame >= 3) limit = Math.clamp(processors / 3, 2, 8);
+      else if (frame == 2) limit = Math.clamp(processors / 2, 2, 12);
+      if (heap >= 3) return Math.min(limit, 2);
+      if (heap == 2) return Math.min(limit, 4);
+      return limit;
    }
 
    public static int targetVoxyThreads() {
@@ -54,8 +67,7 @@ public final class ThreeStageResourceCoordinator {
       phase = var0;
       applyVoxyAsync(var1);
       if (var2 != var0) {
-         String var3 = var0 == ThreeStageResourceCoordinator.Phase.CHUNKY ? "dynamic 4-40" : "0";
-         int var4 = var0 != ThreeStageResourceCoordinator.Phase.CHUNKY && var0 != ThreeStageResourceCoordinator.Phase.FINAL_DRAIN ? 6 : 9;
+         int maximum = var0 == Phase.CHUNKY ? AdaptiveChunkController.maximumWorkingCount() : 0;
          String var5 = voxyUnavailable ? "unavailable" : "8";
          System.out
             .println(
@@ -63,11 +75,9 @@ public final class ThreeStageResourceCoordinator {
                   + var2
                   + " -> "
                   + var0
-                  + ": Chunky="
-                  + var3
-                  + ", C2ME="
-                  + var4
-                  + "/9, Sodium="
+                  + ": ChunkyMax="
+                  + maximum
+                  + ", Sodium="
                   + sodiumActiveLimit()
                   + " (active="
                   + SodiumPhaseLimiter.activeCount()
@@ -187,7 +197,7 @@ public final class ThreeStageResourceCoordinator {
                setNumThreadsMethod = var4;
             }
 
-            var4.invoke(var3, var0);
+            if (!VoxyMemoryTuning.sharedWorkers()) var4.invoke(var3, var0);
          }
       }
    }

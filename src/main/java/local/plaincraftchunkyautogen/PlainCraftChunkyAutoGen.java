@@ -67,7 +67,10 @@ public final class PlainCraftChunkyAutoGen implements ModInitializer {
       ChunkyRuntimeProvider.register();
       this.config = PlainCraftChunkyAutoGen.Config.load();
       this.nextRunTick = secondsToTicks((long)this.config.startupDelaySeconds);
+      ServerLifecycleEvents.SERVER_STARTING.register(server -> AdaptiveChunkController.worldStarting(true));
+      ServerLifecycleEvents.SERVER_STOPPED.register(server -> AdaptiveChunkController.worldStarting(false));
       ServerLifecycleEvents.SERVER_STARTED.register((ServerStarted)var1 -> {
+         AdaptiveChunkController.worldStarting(false);
          ChunkyRoadAwareCoordinator.onServerStarted(var1);
          this.ticksSinceStart = 0L;
          this.nextRunTick = secondsToTicks((long)this.config.startupDelaySeconds);

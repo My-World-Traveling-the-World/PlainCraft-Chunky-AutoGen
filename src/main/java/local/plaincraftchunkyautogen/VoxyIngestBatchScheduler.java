@@ -1,9 +1,8 @@
 package local.plaincraftchunkyautogen;
 
 import java.lang.reflect.Method;
-import java.util.Collections;
 import java.util.Map;
-import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -23,7 +22,7 @@ public final class VoxyIngestBatchScheduler {
    private static final long DRAIN_EMERGENCY_RESTART_COOLDOWN_NANOS = 250000000L;
    private static final long NORMAL_EMERGENCY_RECHECK_MILLIS = 100L;
    private static final long DRAIN_EMERGENCY_RECHECK_MILLIS = 50L;
-   private static final Map<Object, VoxyIngestBatchScheduler.State> STATES = Collections.synchronizedMap(new WeakHashMap<>());
+   private static final Map<VoxyIngestProgress, State> STATES = new ConcurrentHashMap<>();
    private static final ScheduledExecutorService FLUSHER = Executors.newSingleThreadScheduledExecutor(new VoxyIngestBatchScheduler.DaemonFactory());
    private static final ExecutorService EMERGENCY_DRAINERS = Executors.newFixedThreadPool(3, new VoxyIngestBatchScheduler.EmergencyDaemonFactory());
    private static final ThreadLocal<Boolean> DRAINING = ThreadLocal.withInitial(() -> false);
@@ -64,12 +63,19 @@ public final class VoxyIngestBatchScheduler {
       SUBMITTED.incrementAndGet();
    }
 
-   public static void submit(VoxyIngestProgress jobs, Object service) {
-      State state;
-      synchronized (STATES) {
-         if (jobs.closed()) return;
-         state = STATES.computeIfAbsent(jobs, key -> new State(jobs, service));
+   // 只有首次注册与注销要互斥。渲染线程提交后续区块节时无需等待其他服务排空。
+   private static State stateFor(VoxyIngestProgress jobs, Object service) {
+      State state = STATES.get(jobs);
+      if (state != null) return state;
+      synchronized (jobs) {
+         if (jobs.closed()) return null;
+         return STATES.computeIfAbsent(jobs, key -> new State(key, service));
       }
+   }
+
+   public static void submit(VoxyIngestProgress jobs, Object service) {
+      State state = stateFor(jobs, service);
+      if (state == null || jobs.closed()) return;
       if (!accelerated()) {
          invokeExecute(service, 1);
       } else {
@@ -81,27 +87,19 @@ public final class VoxyIngestBatchScheduler {
             FLUSHER.schedule(() -> {
                state.scheduled.set(false);
                flush(state);
-            }, 500L, TimeUnit.MICROSECONDS);
+            }, MAX_DELAY_MICROS, TimeUnit.MICROSECONDS);
          }
       }
    }
 
-   public static int pending(Object var0) {
-      synchronized (STATES) {
-         VoxyIngestBatchScheduler.State var2 = STATES.get(var0);
-         return var2 == null ? 0 : var2.pending.get();
-      }
+   public static int pending(Object owner) {
+      State state = owner == null ? null : STATES.get(owner);
+      return state == null ? 0 : state.pending.get();
    }
 
-   public static void flushOwner(Object var0) {
-      VoxyIngestBatchScheduler.State var1;
-      synchronized (STATES) {
-         var1 = STATES.get(var0);
-      }
-
-      if (var1 != null) {
-         flush(var1);
-      }
+   public static void flushOwner(Object owner) {
+      State state = owner == null ? null : STATES.get(owner);
+      if (state != null) flush(state);
    }
 
    public static void runShutdown(VoxyIngestProgress jobs, Runnable shutdown) {
@@ -117,14 +115,13 @@ public final class VoxyIngestBatchScheduler {
    private static long detach(VoxyIngestProgress jobs) {
       long cancelled = jobs.close();
       CANCELLED.addAndGet(cancelled);
-      synchronized (STATES) {
-         State state = STATES.remove(jobs);
-         if (state != null) {
-            state.pending.set(0);
-            state.targetEmergencyWorkers = 0;
-         }
+      State state = STATES.remove(jobs);
+      if (state != null) {
+         state.pending.set(0);
+         state.targetEmergencyWorkers = 0;
       }
       VoxyChunkyBackpressure.onIngestShutdown(jobs);
+      AdaptiveChunkController.signalIngestProgress();
       return cancelled;
    }
 
@@ -154,6 +151,7 @@ public final class VoxyIngestBatchScheduler {
          if (sequence != 0) {
             owner.finish(sequence, false);
             FAILED_AFTER_CLAIM.incrementAndGet();
+            AdaptiveChunkController.signalIngestProgress();
          }
          throw failure;
       }
@@ -173,19 +171,26 @@ public final class VoxyIngestBatchScheduler {
       }
 
       COMPLETED.incrementAndGet();
-      VoxyIngestBatchScheduler.State var7;
-      synchronized (STATES) {
-         var7 = STATES.get(var0);
-      }
-
-      if (var7 != null) {
-         var7.processJob = var1;
-         updatePressure(var7);
-      }
-
-      drainBatch(var0, var1);
-      if (var7 != null) {
-         updateEmergencyWorkers(var7);
+      // A delivered chunk can contain hundreds of sections. Wake only the
+      // ingest waiters, in small groups or as the final section drains.
+      int outstanding = var0.outstanding();
+      if ((sequence & 15) == 0 || outstanding == 0) AdaptiveChunkController.signalIngestProgress();
+      State state = STATES.get(var0);
+      if (state != null) {
+         state.processJob = var1;
+         if (!accelerated()) {
+            // In normal play dispatch directly. The published count includes
+            // work already claimed, so no reflective query is needed per section.
+            if ((sequence & 31) == 0 || outstanding == 0
+                  || outstanding <= VoxyChunkyBackpressure.resumeWatermarkSections() && var0.burstActive.get()
+                  || outstanding >= VoxyChunkyBackpressure.highWatermarkSections() && !var0.burstActive.get()) {
+               updatePressure(state);
+            }
+            return;
+         }
+         updatePressure(state);
+         drainBatch(state, var1);
+         updateEmergencyWorkers(state);
       }
    }
 
@@ -212,8 +217,7 @@ public final class VoxyIngestBatchScheduler {
    }
 
    public static double pressureRatio() {
-      VoxyIngestProgress current = VoxyIngestProgress.current();
-      return current == null ? 0.0 : pressureRatioForTest(current.observedJobs, VoxyChunkyBackpressure.highWatermarkSections());
+      return pressureRatioForTest(outstanding(), VoxyChunkyBackpressure.highWatermarkSections());
    }
 
    static double pressureRatioForTest(int var0, int var1) {
@@ -226,13 +230,7 @@ public final class VoxyIngestBatchScheduler {
    }
 
    public static void requestEmergencyDrain() {
-      if (accelerated()) {
-         synchronized (STATES) {
-            for (VoxyIngestBatchScheduler.State var2 : STATES.values()) {
-               updateEmergencyWorkers(var2);
-            }
-         }
-      }
+      if (accelerated()) refreshEmergencyWorkers();
    }
 
    public static void resetTelemetry() {
@@ -281,32 +279,23 @@ public final class VoxyIngestBatchScheduler {
       );
    }
 
-   private static void drainBatch(Object var0, Runnable var1) {
-      if (accelerated() && !DRAINING.get()) {
-         VoxyIngestBatchScheduler.State var2;
-         synchronized (STATES) {
-            var2 = STATES.get(var0);
+   private static void drainBatch(State state, Runnable next) {
+      if (!accelerated() || DRAINING.get()) return;
+      DRAINING.set(true);
+      try {
+         int limit = batchSize(state.service);
+         for (int i = 1; i < limit && state.jobs.steal(state.service); i++) {
+            next.run();
          }
-
-         if (var2 != null) {
-            DRAINING.set(true);
-
-            try {
-               int var10 = batchSize(var2.service);
-
-               for (int var4 = 1; var4 < var10 && var2.jobs.steal(var2.service); var4++) {
-                  var1.run();
-               }
-            } finally {
-               DRAINING.remove();
-            }
-         }
+      } finally {
+         DRAINING.remove();
       }
    }
 
    private static boolean accelerated() {
-      return !AdaptiveChunkController.foregroundActivityForScheduling()
-         && (initialDrainActive || finalDrainActive || AdaptiveChunkController.turboModeActive());
+      return (initialDrainActive || finalDrainActive
+         || AdaptiveChunkController.turboModeActive() && AdaptiveChunkController.generationPriorityActive())
+         && !AdaptiveChunkController.foregroundActivityForScheduling();
    }
 
    private static boolean drainPhaseActive() {
@@ -314,10 +303,8 @@ public final class VoxyIngestBatchScheduler {
    }
 
    private static void refreshEmergencyWorkers() {
-      synchronized (STATES) {
-         for (VoxyIngestBatchScheduler.State var2 : STATES.values()) {
-            updateEmergencyWorkers(var2);
-         }
+      for (State state : STATES.values()) {
+         updateEmergencyWorkers(state);
       }
    }
 
@@ -347,6 +334,7 @@ public final class VoxyIngestBatchScheduler {
    }
 
    private static void updateEmergencyWorkers(VoxyIngestBatchScheduler.State var0) {
+      if (var0.jobs.closed()) return;
       int var1 = emergencyWorkerTarget(var0);
       var0.targetEmergencyWorkers = var1;
       int var2 = var0.activeEmergencyWorkers.get();
@@ -518,7 +506,8 @@ public final class VoxyIngestBatchScheduler {
                } else {
                   double var5 = SystemPressureMonitor.voxyIngestLatencyMillis();
                   double var7 = SystemPressureMonitor.cpuLoad();
-                  int var9 = adjustedBatchSizeForTest(currentBatchSize, var4, var7, var5);
+                  double schedulingLoad = AdaptiveChunkController.generationPriorityActive() ? 0.0 : var7;
+                  int var9 = adjustedBatchSizeForTest(currentBatchSize, var4, schedulingLoad, var5);
                   if (var9 != currentBatchSize || lastAdjustmentNanos == 0L) {
                      currentBatchSize = var9;
                      DiagnosticLog.infof(

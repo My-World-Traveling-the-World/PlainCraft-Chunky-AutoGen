@@ -67,7 +67,8 @@ public final class VoxyChunkyBackpressure {
 
    public static int currentBacklog() {
       IntSupplier var0 = backlogSupplier;
-      return var0 == null ? currentBacklog : readBacklog(var0);
+      // Raw or vanilla ingest may precede the first Chunky chunk in this world.
+      return var0 == null ? VoxyIngestBatchScheduler.outstanding() : readBacklog(var0);
    }
 
    public static int highWatermarkSections() {
@@ -93,8 +94,8 @@ public final class VoxyChunkyBackpressure {
    static void awaitInitialDrain(BooleanSupplier stopping) {
       if (SETTINGS.enabled) {
          IntSupplier var0 = backlogSupplier;
-         if (var0 != null) {
-            int var1 = readBacklog(var0);
+         if (var0 != null || VoxyIngestBatchScheduler.outstanding() > 0) {
+            int var1 = currentBacklog();
             if (var1 > SETTINGS.resumeWatermarkSections) {
                long var2 = System.nanoTime();
                System.out
@@ -117,8 +118,8 @@ public final class VoxyChunkyBackpressure {
                      return;
                   }
 
-                  LockSupport.parkNanos(SETTINGS.pollNanos);
-                  var1 = readBacklog(var0);
+                  LockSupport.parkNanos(Math.max(SETTINGS.pollNanos, 10_000_000L));
+                  var1 = currentBacklog();
                }
             }
          }
@@ -127,7 +128,11 @@ public final class VoxyChunkyBackpressure {
 
    /** 已生成的区块在服务端线程交给 Voxy。此处只登记队列，既不丢区块也不等待空位。 */
    public static long beginChunkyIngest(VoxyIngestProgress owner, IntSupplier jobs) {
-      if (!SETTINGS.enabled || !isChunkyIngestCall()) return -1L;
+      return beginChunkyIngest(owner, jobs, isChunkyIngestCall());
+   }
+
+   public static long beginChunkyIngest(VoxyIngestProgress owner, IntSupplier jobs, boolean fromChunky) {
+      if (!fromChunky || !SETTINGS.enabled) return -1L;
       registerIngest(owner, jobs);
       return owner.submitted();
    }
@@ -183,7 +188,7 @@ public final class VoxyChunkyBackpressure {
    /** 只由 Chunky 提交线程调用。为即将交付的并行区块留出空间，积压时让现有请求先完成。 */
    static synchronized boolean allowSubmission(int backlog, int inFlight, long now) {
       Settings settings = SETTINGS;
-      if (!settings.enabled || backlogSupplier == null) return true;
+      if (!settings.enabled || backlogSupplier == null && backlog == 0) return true;
       int unit = settings.estimatedSectionsPerChunk;
       long room = (long) settings.sectionCreditLimit - backlog;
       boolean full = backlog > 0 && (backlog >= settings.highWatermarkSections || room < unit);
@@ -194,7 +199,8 @@ public final class VoxyChunkyBackpressure {
          suspendedSince = 0L;
          int drain = drainCredit(previousRate, consumedPerTick, now - previousBacklogNanos,
             settings.sectionCreditLimit);
-         int sparse = DELIVERIES.credit(room, unit, settings.ingestParallelism, now);
+         int sparse = DELIVERIES.credit(room, unit, settings.ingestParallelism, now,
+               AdaptiveChunkController.generationPriorityActive());
          peakSparseCredit = Math.max(peakSparseCredit, sparse);
          return fitsWindow(backlog, inFlight, room, unit, settings.ingestParallelism,
             settings.resumeWatermarkSections, Math.max(drain, sparse));
@@ -254,9 +260,14 @@ public final class VoxyChunkyBackpressure {
          lastDrainNanos = now;
       }
 
-      int credit(long room, int unit, int parallelism, long now) {
-         if (lightChunks < REQUIRED_CHUNKS || !fresh(lastChunkNanos, now) || !fresh(lastDrainNanos, now)) return 0;
-         return (int) Math.max(0L, room - (long) parallelism * unit);
+      int credit(long room, int unit, int parallelism, long now, boolean generation) {
+         if (!fresh(lastChunkNanos, now) || !fresh(lastDrainNanos, now)) return 0;
+         int credit = (int) Math.max(0L, room - (long) parallelism * unit);
+         if (lightChunks >= REQUIRED_CHUNKS) return credit;
+         // With 2048 credits and 136 sections per cold chunk, the 16th chunk
+         // used to wait behind a 15-slot ceiling. Grant half the extra credit
+         // after eight confirmed light deliveries, with the same drain guard.
+         return generation && lightChunks >= REQUIRED_CHUNKS / 2 ? credit / 2 : 0;
       }
 
       private boolean fresh(long sample, long now) {
@@ -300,6 +311,8 @@ public final class VoxyChunkyBackpressure {
    }
 
    public static boolean isChunkyIngestCall() {
+      // GenerationTask 在首个投递前登记，回交和排空后注销。普通跑图无需遍历调用栈。
+      if (!AdaptiveChunkController.hasActiveTasks()) return false;
       return STACK_WALKER.walk(var0 -> var0.limit(24L).anyMatch(var0x -> var0x.getClassName().equals("org.popcraft.chunky.platform.FabricWorld")));
    }
 

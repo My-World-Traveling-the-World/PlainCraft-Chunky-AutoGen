@@ -10,7 +10,7 @@
 ![Fabric Loader](https://img.shields.io/badge/Fabric_Loader-%3E%3D0.16.0-DBD0B4?style=flat-square)
 ![Java](https://img.shields.io/badge/Java-21-ED8B00?style=flat-square)
 ![Mod ID](https://img.shields.io/badge/Mod_ID-plaincraft--chunky--autogen-4A90E2?style=flat-square)
-![Version](https://img.shields.io/badge/Version-0.7.54--chunky--runtime-7B68EE?style=flat-square)
+![Version](https://img.shields.io/badge/Version-0.7.58--chunky--runtime-7B68EE?style=flat-square)
 ![Environment](https://img.shields.io/badge/Environment-Client_%26_Server-2EA44F?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)
 [![GitHub Stars](https://img.shields.io/github/stars/My-World-Traveling-the-World/PlainCraft-Chunky-AutoGen?style=flat-square)](https://github.com/My-World-Traveling-the-World/PlainCraft-Chunky-AutoGen/stargazers)
@@ -28,8 +28,8 @@
 
 - **巨树区域读取兼容**。巨树自带区域读取补丁时，由巨树判断邻块状态并读取结构引用。AutoGen 继续负责精查计时、高度和状态缓存。早期巨树版本可沿用 AutoGen 的读取路径。
 - **自动与触发式 Chunky 预生成**：根据 `startupDelaySeconds`、玩家移动距离（`movementThresholdChunks`）和维度切换/远距离传送（`teleportAutoTaskEnabled`）自动创建并管理 Chunky 圆形/同心圆预生成任务，且每个存档仅执行一次开局任务（通过 `<world>/plaincraft-chunky-autogen-startup.properties` 标记）。
-- **自适应并发与帧率/Tick 保护**：`AdaptiveChunkController` 结合客户端 FPS、服务端 MSPT、JVM 堆占用与窗口焦点动态调节 Chunky `workingCount` 与 OpenCL 并发；支持 ESC 暂停降帧加速与 Turbo 模式。
-- **Voxy 背压与线程调优**：监控 Voxy ingest/save 延迟与积压，动态调节后台线程地板与背压阈值，避免主线程/渲染线程脉冲卡顿。
+- **预生成与跑图调度**。Turbo 手动任务和开局任务按堆压力及远景积压控制新提交。普通跑图优先保证帧率。自动后台任务会在前台帧率紧张时让出算力。
+- **Voxy 背压与线程调优**。普通跑图跳过 Chunky 来源栈扫描，摄取和保存按服务独立登记。预生成时复用同一次来源判断，按队列积压与延迟调整调度。
 - **昼夜循环自动冻结（已合入 `ChunkyTimeFreeze`）**：通过 `ChunkyRuntimeApi.hasActiveTasks()` 轮询预生成任务状态，仅在原本开启 `doDaylightCycle` 时自动暂停昼夜循环，任务结束或异常退出恢复后自动归还；互斥替代旧独立包 `plaincraft_chunky_time_freeze`。
 - **手动预生成菜单**。默认按 **`P`** 打开，支持当前位置圆形、全部已发布长城群系、黄金树直线和圣名之城直线。预检显示就绪区域数，生成时显示已检查区块数及剩余数量。关闭菜单后任务继续运行。
 - **沿线河网与村庄接路**。配套 RoadWeaver 按长城、黄金树和圣名之城的实际选区预热河网，区域检查后再分段尝试为两侧孤村接路。长城两侧分别处理。详见[覆盖规则](docs/guide/configuration.md#道路和河流会规划到哪里)。

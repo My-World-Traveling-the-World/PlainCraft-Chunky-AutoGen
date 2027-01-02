@@ -52,7 +52,7 @@
 | `adaptiveChunkyTargetTickMillis` | `40.0` | 目标服务端 Tick 耗时上限（ms） |
 | `adaptiveChunkyCriticalTickMillis` | `50.0` | 临界退让 Tick 耗时阈值（ms） |
 | `adaptiveChunkyFullSpeedWhenUnfocused` | `true` | 窗口失焦时是否允许全速预生成 |
-| `chunkyTurboModeEnabled` | `true` | 失焦或主菜单/暂停时启用低帧率 Turbo 模式 |
+| `chunkyTurboModeEnabled` | `true` | 预生成期间联动区块与 OpenCL 并发，失焦或暂停时限制游戏帧率 |
 | `chunkyTurboTargetFps` | `15` | Turbo 模式帧率上限（`5..60`） |
 | `chunkyTurboPauseHugeTreeLiving` | `true` | 预生成加速期间暂停巨树生物力学更新 |
 | `adaptiveChunkyAdjustmentMillis` | `250` | 调节采样间隔（ms） |
@@ -64,6 +64,12 @@
 | `adaptiveTargetHeapPercent` / `Critical` / `Healthy` | `80.0` / `90.0` / `72.0` | 堆内存压力目标、临界降载与恢复阈值 |
 | `playerChunkPriorityEnabled` | `true` | 玩家移动/交互优先让路开关 |
 | `playerChunkPriorityMovingCap` | `4` | 玩家移动时后台并发上限 |
+
+Turbo 每 100 毫秒检查堆压力，区块回交或远景队列释放额度时唤醒提交线程。以 28 个在途区块和 16 个设备名额为例，压力 1、2、3 档的基础额度依次为 21/12、14/8、4/2。手动命令、菜单选区和开局任务读取 AutoTune 发布的回收后堆占用整数百分比。读数至多 81% 时，1、2 档可分别使用 28、21 个在途区块，读数达到 83% 或进入紧急档时收回额外额度。定时与传送触发的后台任务还会考虑前台帧率。暂停或失焦时沿用 Turbo 画面帧率限制。
+
+最大堆为 8 GiB 及以下时，缺少 AutoTune 信号会按一秒内的堆占用低点与 GC 耗时判断压力。每次申请都会检查瞬时堆占用，达到 93% 时暂缓新提交，低于 89% 后从低并发恢复，较大堆的两个阈值为 96% 和 92%。在途任务继续执行，持续高压且已排空时每两秒允许试投一个区块。Voxy 启用 Sodium 线程共享后，专用线程数由 Voxy 按可借用的构建线程计算。
+
+每分钟记录内存和提交等待统计。需要排查堆对象时，可加 JVM 参数 `-Dplaincraft.chunky.heapDumpOnPressure=true`，允许在堆使用率达到 97% 且满足大小与可用磁盘空间限制时向 `plaincraft-dumps` 写入一次堆转储。
 
 ---
 

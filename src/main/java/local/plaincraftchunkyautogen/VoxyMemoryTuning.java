@@ -11,6 +11,7 @@ public final class VoxyMemoryTuning {
    private static volatile int secondaryCacheSections;
    private static volatile int arrayReuseCacheSections;
    private static volatile int minimumDedicatedThreads;
+   private static volatile boolean sharedWorkers;
 
    static void reloadSettings() {
       Properties var0 = loadProperties();
@@ -33,6 +34,15 @@ public final class VoxyMemoryTuning {
    public static int clampDedicatedThreads(int var0) {
       int var1 = Math.max(1, Runtime.getRuntime().availableProcessors() / 4);
       return Math.max(var0, Math.min(minimumDedicatedThreads, var1));
+   }
+
+   public static int dedicatedThreads(int requested, boolean shared) {
+      sharedWorkers = shared;
+      return shared ? requested : clampDedicatedThreads(requested);
+   }
+
+   static boolean sharedWorkers() {
+      return sharedWorkers;
    }
 
    private static Properties loadProperties() {

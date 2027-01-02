@@ -44,7 +44,7 @@ public final class NormalPlayQoS {
    }
 
    public static boolean shouldYieldHugeTreeScan() {
-      return !AdaptiveChunkController.hasActiveTasks();
+      return !AdaptiveChunkController.generationPriorityActive();
    }
 
    public static long hugeTreeYieldNanos() {
@@ -52,7 +52,7 @@ public final class NormalPlayQoS {
    }
 
    public static void beforeVoxySubmit() {
-      if (!AdaptiveChunkController.hasActiveTasks()) {
+      if (!AdaptiveChunkController.generationPriorityActive()) {
          long var0 = voxySubmitIntervalNanosForTest(SystemPressureMonitor.cpuLoad(), framePressureActive(), HyperSpeedCruiseBridge.isProtectionActive());
          if (var0 > 0L) {
             reserveVoxySubmitSlot(var0);

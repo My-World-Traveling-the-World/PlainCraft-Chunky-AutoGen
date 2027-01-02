@@ -9,6 +9,8 @@ import java.util.concurrent.ConcurrentLinkedDeque;
 import local.plaincraftchunkyautogen.VoxyChunkyBackpressure;
 import local.plaincraftchunkyautogen.VoxyIngestBatchScheduler;
 import local.plaincraftchunkyautogen.VoxyIngestProgress;
+import local.plaincraftchunkyautogen.VoxyNewChunkIngestTracker;
+import net.minecraft.world.level.chunk.LevelChunk;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.Shadow;
@@ -44,16 +46,20 @@ public abstract class VoxyIngestBackpressureMixin {
       method = {"enqueueIngest"},
       at = {@At("HEAD")},
       remap = false,
-      require = 0
+      require = 1
    )
-   private void plaincraft$applyChunkyBackpressure(CallbackInfoReturnable<Boolean> result,
+   private void plaincraft$applyChunkyBackpressure(@Coerce Object engine, LevelChunk chunk,
+                                                  CallbackInfoReturnable<Boolean> result,
                                                   @Share("submitted") LocalLongRef before) {
-      before.set(VoxyChunkyBackpressure.beginChunkyIngest(plaincraft$jobs, this::getTaskCount));
+      boolean fromChunky = VoxyChunkyBackpressure.isChunkyIngestCall();
+      VoxyNewChunkIngestTracker.beginChunk(chunk.getPos().x, chunk.getPos().z, fromChunky);
+      before.set(VoxyChunkyBackpressure.beginChunkyIngest(plaincraft$jobs, this::getTaskCount, fromChunky));
    }
 
-   @Inject(method = "enqueueIngest", at = @At("RETURN"), remap = false, require = 0)
+   @Inject(method = "enqueueIngest", at = @At("RETURN"), remap = false, require = 1)
    private void plaincraft$measureChunkyIngest(CallbackInfoReturnable<Boolean> result,
                                                @Share("submitted") LocalLongRef before) {
+      VoxyNewChunkIngestTracker.endChunk();
       if (before.get() >= 0) VoxyChunkyBackpressure.finishChunkyIngest(plaincraft$jobs, before.get());
    }
 

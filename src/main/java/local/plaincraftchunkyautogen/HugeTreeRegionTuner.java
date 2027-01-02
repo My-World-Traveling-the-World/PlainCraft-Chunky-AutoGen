@@ -14,7 +14,7 @@ public final class HugeTreeRegionTuner {
       Object var0 = MONITOR;
       synchronized (var0) {
          while (active >= currentLimit()) {
-            MONITOR.wait(2L);
+            MONITOR.wait(25L);
          }
 
          active++;
@@ -28,7 +28,7 @@ public final class HugeTreeRegionTuner {
             active--;
          }
 
-         MONITOR.notifyAll();
+         MONITOR.notify();
       }
    }
 
@@ -45,16 +45,12 @@ public final class HugeTreeRegionTuner {
       if (AdaptiveChunkController.postTaskStabilizationActive()) {
          logLimit(1, var0, var2);
          return 1;
-      } else if (AdaptiveChunkController.turboModeActive()) {
-         int var5 = HARDWARE_MAXIMUM;
-         if (var2 >= 180.0 || var0 >= 0.985) {
-            var5 = 1;
-         } else if (var2 >= 90.0 || var0 >= 0.97) {
-            var5 = Math.max(2, var5 / 2);
-         }
-
-         logLimit(var5, var0, var2);
-         return var5;
+      } else if (AdaptiveChunkController.generationPriorityActive()) {
+         int limit = AdaptiveChunkController.generationLimit(HARDWARE_MAXIMUM);
+         if (var2 >= 180.0) limit = 1;
+         else if (var2 >= 90.0) limit = Math.min(limit, HARDWARE_MAXIMUM / 2);
+         logLimit(limit, var0, var2);
+         return limit;
       } else {
          int var4 = HARDWARE_MAXIMUM;
          if (var2 >= 180.0 || var0 >= 0.95) {
@@ -67,6 +63,7 @@ public final class HugeTreeRegionTuner {
             var4 = Math.max(2, var4 - 2);
          }
 
+         var4 = Math.min(var4, AdaptiveChunkController.generationLimit(HARDWARE_MAXIMUM));
          logLimit(var4, var0, var2);
          return var4;
       }

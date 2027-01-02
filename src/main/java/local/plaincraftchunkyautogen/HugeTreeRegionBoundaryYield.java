@@ -11,7 +11,7 @@ public final class HugeTreeRegionBoundaryYield {
    }
 
    public static void yieldAfterRegion() {
-      if (!AdaptiveChunkController.hasActiveTasks()) {
+      if (NormalPlayQoS.shouldYieldHugeTreeScan()) {
          long var0 = Math.max(0L, NormalPlayQoS.hugeTreeYieldNanos());
          if (var0 > 0L) {
             LockSupport.parkNanos(var0);

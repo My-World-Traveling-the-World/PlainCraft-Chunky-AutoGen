@@ -36,6 +36,10 @@ public final class VoxyBackgroundMode {
          long var0 = System.nanoTime();
          if (var0 - lastUpdateNanos >= SETTINGS.updateIntervalNanos) {
             lastUpdateNanos = var0;
+            if (VoxyMemoryTuning.sharedWorkers()) {
+               lastTarget = pendingTarget = -1;
+               return;
+            }
             int var2 = targetThreads();
             if (var2 == lastTarget) {
                pendingTarget = -1;
@@ -110,7 +114,7 @@ public final class VoxyBackgroundMode {
             setNumThreadsMethod = var4;
          }
 
-         var4.invoke(var3, var0);
+         if (!VoxyMemoryTuning.sharedWorkers()) var4.invoke(var3, var0);
       }
    }
 

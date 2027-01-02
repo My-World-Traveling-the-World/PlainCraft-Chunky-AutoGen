@@ -1,5 +1,6 @@
 package local.plaincraftchunkyautogen;
 
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Consumer;
@@ -10,6 +11,10 @@ final class AdmissionWaits {
 
     // 同时执行的维度共用一份额度，整轮结束后迟到的回调只认识旧计数。
     final AtomicInteger inFlight = new AtomicInteger();
+    final TurboBudget turbo = new TurboBudget(Runtime.getRuntime().maxMemory());
+    final Progress slots = new Progress();
+    final Progress ingest = new Progress();
+    volatile boolean automaticBackground;
     final Consumer<Object> completion = chunk -> AdaptiveChunkController.finishChunk(this, chunk);
     private final LongAdder[] nanos = new LongAdder[Reason.values().length];
     private final LongAdder[] counts = new LongAdder[Reason.values().length];
@@ -26,6 +31,32 @@ final class AdmissionWaits {
     void record(Reason reason, long duration) {
         counts[reason.ordinal()].increment();
         nanos[reason.ordinal()].add(duration);
+    }
+
+    void signalRelease() {
+        slots.advance();
+        ingest.advance();
+    }
+
+    // Take the version before inspecting the gate. A callback between that read
+    // and wait() must be observed even if the submitter has yet to park.
+    static final class Progress {
+        private volatile long version;
+
+        long version() {
+            return version;
+        }
+
+        synchronized void advance() {
+            version++;
+            notifyAll();
+        }
+
+        synchronized boolean await(long observed, long timeoutNanos) throws InterruptedException {
+            if (version != observed) return false;
+            TimeUnit.NANOSECONDS.timedWait(this, timeoutNanos);
+            return true;
+        }
     }
 
     void admitted(int inFlight) {

@@ -49,6 +49,7 @@
     "C2MEOpenCLBatchPolicyMixin",
     "C2MEOpenCLBlockBufferMixin",
     "C2MEOpenCLAreaDataMixin",
+    "C2MEChunkReadMixin",
     "NbtIoFastCompressionMixin",
     "ChunkyRegionCacheIndexMixin",
     "ChunkyRegionCacheWorldMixin",

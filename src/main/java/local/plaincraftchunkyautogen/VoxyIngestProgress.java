@@ -18,10 +18,20 @@ public final class VoxyIngestProgress {
    private long[] running = new long[16];
    private int count;
    private int stolen;
+   private volatile int outstanding;
    private volatile boolean closed;
 
    static VoxyIngestProgress current() {
       return CURRENT.get();
+   }
+
+   /** Called by C2ME's NoTickVD producer. Never query the live service under a worker lock. */
+   public static boolean backlogHigh() {
+      VoxyIngestProgress jobs = CURRENT.get();
+      if (jobs == null) return false;
+      int remaining = jobs.outstanding;
+      return remaining >= VoxyChunkyBackpressure.highWatermarkSections()
+            || remaining > VoxyChunkyBackpressure.resumeWatermarkSections() && jobs.burstActive.get();
    }
 
    synchronized void activate() {
@@ -35,6 +45,7 @@ public final class VoxyIngestProgress {
       if (added && !closed) {
          if (CURRENT.get() == null) CURRENT.compareAndSet(null, this);
          submitted++;
+         outstanding++;
          VoxyIngestBatchScheduler.recordSubmission();
       }
       return added;
@@ -63,6 +74,7 @@ public final class VoxyIngestProgress {
       for (int i = 0; i < count; i++) {
          if (running[i] == sequence) {
             running[i] = running[--count];
+            outstanding--;
             if (success) completed++;
             return;
          }
@@ -85,8 +97,8 @@ public final class VoxyIngestProgress {
       return true;
    }
 
-   synchronized int outstanding() {
-      return (int) Math.min(Integer.MAX_VALUE, (closed ? stolen : submitted - claimed) + count);
+   int outstanding() {
+      return outstanding;
    }
 
    boolean closed() {
@@ -98,6 +110,7 @@ public final class VoxyIngestProgress {
       if (closed) return 0L;
       closed = true;
       CURRENT.compareAndSet(this, null);
+      outstanding = stolen + count;
       return Math.max(0L, submitted - claimed - stolen);
    }
 }

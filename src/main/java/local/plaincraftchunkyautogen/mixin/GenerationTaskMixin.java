@@ -49,6 +49,7 @@ public abstract class GenerationTaskMixin {
    @Inject(method = "stop(Z)V", at = @At("RETURN"), require = 1)
    private void plaincraft$signalStop(boolean cancelled, CallbackInfo info) {
       plaincraft$stopping = true;
+      AdaptiveChunkController.signalTaskStop();
    }
 
    // 长城和巨构直线只补缺块，沿用原生状态检查和进度回调。

@@ -10,12 +10,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -29,11 +27,11 @@ public final class AdaptiveChunkController {
    private static final AtomicLong MEMORY_GATE_ESCAPES = new AtomicLong();
    private static final AtomicInteger MEMORY_GATE_ESCAPE_CREDITS = new AtomicInteger();
    private static volatile AdaptiveChunkController.Settings SETTINGS = AdaptiveChunkController.Settings.load();
-   private static final Set<Thread> COMPLETION_WAITERS = ConcurrentHashMap.newKeySet();
    private static volatile AdmissionWaits waits = new AdmissionWaits();
    private static volatile int activeTasks;
    private static final ConcurrentHashMap<String, AtomicInteger> ACTIVE_TASK_DIMENSIONS = new ConcurrentHashMap<>();
    private static volatile boolean roadReadinessPreflightActive;
+   private static volatile boolean worldStarting;
    private static volatile int requestedWorkingCount = SETTINGS.minimumWorkingCount;
    private static volatile int currentWorkingCount = SETTINGS.minimumWorkingCount;
    private static volatile double frameTimeEwmaNanos;
@@ -126,8 +124,21 @@ public final class AdaptiveChunkController {
       return SETTINGS.maximumWorkingCount;
    }
 
+   static int currentTurboChunkLimit() {
+      return waits.turbo.chunkLimit(SETTINGS.minimumWorkingCount, SETTINGS.maximumWorkingCount);
+   }
+
    public static boolean hasActiveTasks() {
       return activeTasks > 0;
+   }
+
+   static void worldStarting(boolean active) {
+      worldStarting = active;
+   }
+
+   /** C2ME needs the loading phase before the first player or Chunky task exists. */
+   public static boolean generationPriorityActive() {
+      return worldStarting || roadReadinessPreflightActive || (activeTasks > 0 && !waits.automaticBackground);
    }
 
    public static boolean chunkyExclusiveActive() {
@@ -209,6 +220,8 @@ public final class AdaptiveChunkController {
    public static int recommendedRoadPlanningLanes(int var0, int var1, int var2) {
       if (var0 <= 0) {
          return 0;
+      } else if (worldStarting || roadReadinessPreflightActive) {
+         return Math.min(var0, generationLimit(4));
       } else {
          PlayerChunkPriorityGuard.Snapshot var3 = PlayerChunkPriorityGuard.snapshot();
          if (playerProtectionApplies()) {
@@ -251,12 +264,12 @@ public final class AdaptiveChunkController {
 
    private static synchronized int recommendedBackgroundWorkers(AdaptiveChunkController.BackgroundWork var0, int var1) {
       int var3 = Math.max(1, var1);
+      if (worldStarting || roadReadinessPreflightActive) return generationLimit(var3);
       PlayerChunkPriorityGuard.Snapshot var4 = PlayerChunkPriorityGuard.snapshot();
       AdaptiveChunkController.Pressure var5 = readPressure();
       boolean var6 = backgroundChunkyWorkActive();
       boolean var7 = playerProtectionApplies();
       int var8 = targetBackgroundWorkers(var0, var3, var6, var7 && var4.movingPlayers() > 0, var7 && var4.interacting(), var5.critical, var5.pressured);
-      boolean var9 = roadReadinessPreflightActive && (!var7 || !var4.interacting() && var4.movingPlayers() == 0) && !var5.critical && !var5.pressured;
       long var10 = System.nanoTime();
       int var12 = var0 == AdaptiveChunkController.BackgroundWork.ROAD ? roadBackgroundBudget : streamsBackgroundBudget;
       long var13 = var0 == AdaptiveChunkController.BackgroundWork.ROAD ? lastRoadBackgroundIncreaseNanos : lastStreamsBackgroundIncreaseNanos;
@@ -266,12 +279,7 @@ public final class AdaptiveChunkController {
          var7 && var4.interacting(), var5.tickMillis, var5.heapRatio, SETTINGS.criticalTickMillis, SETTINGS.criticalHeapRatio
       );
       int var2;
-      if (var9) {
-         var2 = var3;
-         var15 = Integer.MAX_VALUE;
-         var16 = 0L;
-         var13 = var10;
-      } else if (var8 < var12) {
+      if (var8 < var12) {
          if (var18) {
             var2 = var8;
             var15 = Integer.MAX_VALUE;
@@ -343,6 +351,15 @@ public final class AdaptiveChunkController {
       return var0 == var1 && var2 > 0L && var4 - var2 >= 2000000000L;
    }
 
+   static int generationLimit(int maximum) {
+      return switch (Integer.getInteger("plaincraft.autotune.heapPressure", 0)) {
+         case 3 -> 1;
+         case 2 -> Math.max(1, maximum / 2);
+         case 1 -> Math.max(1, maximum * 3 / 4);
+         default -> maximum;
+      };
+   }
+
    static boolean backgroundDecreaseImmediate(boolean var0, double var1, double var3, double var5, double var7) {
       return var0 || var3 >= var7 || var1 >= var5 * 1.5;
    }
@@ -372,18 +389,21 @@ public final class AdaptiveChunkController {
 
       int maximum = Math.min(capacity, SETTINGS.openClMaximumTasks);
       int minimum = Math.min(maximum, SETTINGS.openClMinimumTasks);
-      int limit;
-      if (turboModeActive()) {
-         currentOpenClLimit = maximum;
-         limit = maximum;
-      } else {
-         limit = adjustedOpenClLimit(now, minimum, maximum);
-      }
+      int limit = adjustedOpenClLimit(now, minimum, maximum);
       int inUse = capacity - available;
       return inUse < limit ? available : 0;
    }
 
    public static synchronized void configureTask(int var0, String var1) {
+      if (activeTasks > 0) {
+         boolean background = var1 != null && (var1.startsWith("steady") || var1.startsWith("teleport-"));
+         // Concurrent dimensions share one window. Keep a running manual task at generation priority.
+         boolean protect = background && (activeTasks == 1 || waits.automaticBackground);
+         if (protect != waits.automaticBackground) {
+            waits.automaticBackground = protect;
+            waits.turbo.invalidate();
+         }
+      }
       requestedWorkingCount = clamp(var0, SETTINGS.minimumWorkingCount, SETTINGS.maximumWorkingCount);
       long var3 = System.nanoTime();
       boolean var2;
@@ -465,6 +485,7 @@ public final class AdaptiveChunkController {
          configurePlayerChunkPriority();
          if (var4) {
             ChunkyPressureGuardian.stop();
+            sampleTurboBudget(waits, var2);
          } else {
             ChunkyPressureGuardian.start();
          }
@@ -474,13 +495,13 @@ public final class AdaptiveChunkController {
          startupRampAdvanceUntilNanos = 0L;
          lastStartupRampWaitLogNanos = 0L;
          startupRampAdvanceFloor = startupRampWorkingCount = var4
-            ? SETTINGS.maximumWorkingCount
+            ? currentTurboChunkLimit()
             : clamp(SETTINGS.startupInitialWorkingCount, SETTINGS.minimumWorkingCount, SETTINGS.maximumWorkingCount);
          lastGuaranteedFloor = SETTINGS.minimumWorkingCount;
          currentWorkingCount = startupRampWorkingCount;
          int var5 = Math.max(1, SETTINGS.openClMaximumTasks);
          int var6 = Math.max(1, Math.min(var5, SETTINGS.openClMinimumTasks));
-         currentOpenClLimit = var4 ? var5 : clamp(SETTINGS.openClInitialTasks, var6, var5);
+         currentOpenClLimit = var4 ? waits.turbo.limit(var6, var5) : clamp(SETTINGS.openClInitialTasks, var6, var5);
          lastOpenClAdjustmentNanos = var2;
          lastOpenClIncreaseNanos = var2;
          lastOpenClStatusLogNanos = 0L;
@@ -491,13 +512,15 @@ public final class AdaptiveChunkController {
          if (var4) {
             System.out
                .println(
-                  "[PlainCraft Chunky AutoGen] Full-throughput Chunky active: workingCount="
+                  "[PlainCraft Chunky AutoGen] Turbo Chunky active: workingCount="
+                     + startupRampWorkingCount
+                     + "/"
                      + SETTINGS.maximumWorkingCount
                      + ", OpenCL="
                      + currentOpenClLimit
                      + "/"
                      + var5
-                     + ", player and soft-pressure QoS bypassed."
+                     + "."
                );
          } else {
             System.out
@@ -518,7 +541,7 @@ public final class AdaptiveChunkController {
             .println(
                "[PlainCraft Chunky AutoGen] Pregeneration turbo active: render cap="
                   + SETTINGS.turboTargetFps
-                  + " FPS only while paused or unfocused, frame pressure ignored, Huge Trees living mechanics paused."
+                  + " FPS only while paused or unfocused, manual and startup tasks use heap and pipeline limits."
             );
       }
 
@@ -546,6 +569,7 @@ public final class AdaptiveChunkController {
 
       if (activeTasks == 0) {
          waits.log("end");
+         if (SETTINGS.turboModeEnabled) waits.turbo.log();
          VoxyChunkyBackpressure.logDeliveries();
          if (activeTaskCoordinated && coordinatedContinuationAllowed) {
             carriedWorkingCount = clamp(currentWorkingCount, SETTINGS.minimumWorkingCount, SETTINGS.maximumWorkingCount);
@@ -586,6 +610,7 @@ public final class AdaptiveChunkController {
          startupRampAdvanceFloor = startupStartWorkingCount();
          taskBaselineFrameTimeNanos = 0.0;
          waits.inFlight.set(0);
+         waits.signalRelease();
          activeTaskCoordinated = false;
          coordinatedContinuationAllowed = false;
          ACTIVE_TASK_DIMENSIONS.clear();
@@ -639,19 +664,38 @@ public final class AdaptiveChunkController {
       return awaitPermitUnlessStopped(() -> false);
    }
 
+   private static void sampleTurboBudget(AdmissionWaits task, long now) {
+      double heap = heapRatio();
+      if (!task.turbo.needsSample(now) && !task.turbo.emergency(heap)) return;
+      boolean protect = task.automaticBackground && clientFocused && !turboFpsApplied && !IntegratedServerPauseBridge.active();
+      task.turbo.sample(now, heap, protect, !task.automaticBackground);
+   }
+
    public static boolean awaitPermitUnlessStopped(BooleanSupplier stopping) throws InterruptedException {
       AdmissionWaits taskWaits = waits;
       while (activeTasks > 0 && taskWaits == waits && !stopping.getAsBoolean()) {
+         long slotsVersion = taskWaits.slots.version();
+         TaskMemoryTelemetry.maybeSamplePeriodic();
+         boolean turbo = turboModeActive();
+         long now = System.nanoTime();
+         if (turbo) {
+            sampleTurboBudget(taskWaits, now);
+            if (taskWaits.turbo.suspended(now)) {
+               parkForPermit(taskWaits, AdmissionWaits.Reason.PRESSURE, slotsVersion);
+               continue;
+            }
+            int limit = currentTurboChunkLimit();
+            if (taskWaits.inFlight.get() >= limit) {
+               parkForPermit(taskWaits, fullWindowReason(limit), slotsVersion);
+               continue;
+            }
+         }
+         long ingestVersion = taskWaits.ingest.version();
          VoxySaveBackpressure.refreshPressure();
          int ingestBacklog = VoxyChunkyBackpressure.currentBacklog();
-         TaskMemoryTelemetry.maybeSamplePeriodic();
-         boolean var3 = turboModeActive();
-         boolean var4 = playerProtectionApplies();
-         boolean interacting = var4 && PlayerChunkPriorityGuard.isInteractionActive();
-         boolean var5 = interacting
-            || !var3 && ChunkyPressureGuardian.shouldSuspendAdmissions()
-            || var3 && hardMemoryEmergency();
-         if (var5) {
+         boolean protectPlayer = playerProtectionApplies();
+         boolean interacting = protectPlayer && PlayerChunkPriorityGuard.isInteractionActive();
+         if (interacting || !turbo && ChunkyPressureGuardian.shouldSuspendAdmissions()) {
             if (Thread.interrupted()) {
                throw new InterruptedException();
             }
@@ -679,60 +723,84 @@ public final class AdaptiveChunkController {
             }
 
             if (!var10) {
-               parkForPermit(taskWaits, interacting ? AdmissionWaits.Reason.PLAYER : AdmissionWaits.Reason.PRESSURE);
+               parkForPermit(taskWaits, interacting ? AdmissionWaits.Reason.PLAYER : AdmissionWaits.Reason.PRESSURE, slotsVersion);
                continue;
             }
-         } else {
+         } else if (!turbo) {
             MEMORY_GATE_SUSPEND_SINCE.set(0L);
          }
 
-         PipelinePhaseController.Phase var25 = PipelinePhaseController.currentPhase();
+         boolean generation = turbo && !taskWaits.automaticBackground;
+         PipelinePhaseController.Phase phase = generation ? PipelinePhaseController.Phase.BALANCED : PipelinePhaseController.currentPhase();
          VoxySaveBatchScheduler.requestEmergencyDrain();
          VoxyIngestBatchScheduler.requestEmergencyDrain();
-         int var26 = var3 ? SETTINGS.maximumWorkingCount : (SETTINGS.enabled ? adjustedWorkingCount(var25) : SETTINGS.maximumWorkingCount);
-         int var1 = var3 ? var26 : ChunkyPressureGuardian.limit(var26);
-         if (var4) {
-            var1 = PlayerChunkPriorityGuard.limitWorkingCount(var1);
+         int limit = turbo || SETTINGS.enabled ? adjustedWorkingCount(phase) : SETTINGS.maximumWorkingCount;
+         if (generation && VoxySaveBackpressure.pressureRatio() >= 1.0) {
+            limit = VoxySaveBackpressure.limitWorkingCount(limit, Math.min(limit, SETTINGS.minimumWorkingCount));
+         }
+         if (!turbo) limit = ChunkyPressureGuardian.limit(limit);
+         if (protectPlayer) {
+            limit = PlayerChunkPriorityGuard.limitWorkingCount(limit);
          }
 
          int inFlight = taskWaits.inFlight.get();
-         int floor = guaranteedWorkingCount(var1);
          AdmissionWaits.Reason reason;
-         if (var4 && PlayerChunkPriorityGuard.shouldHoldNewAdmissions(inFlight)) {
+         if (protectPlayer && PlayerChunkPriorityGuard.shouldHoldNewAdmissions(inFlight)) {
             reason = AdmissionWaits.Reason.PLAYER;
-         } else if (inFlight >= var1) {
-            reason = AdmissionWaits.Reason.WORKERS;
-         } else if (!VoxyChunkyBackpressure.allowSubmission(ingestBacklog, inFlight, System.nanoTime())) {
+         } else if (inFlight >= limit) {
+            reason = turbo ? fullWindowReason(limit) : AdmissionWaits.Reason.WORKERS;
+         } else if (!VoxyChunkyBackpressure.allowSubmission(ingestBacklog, inFlight, now)) {
             reason = AdmissionWaits.Reason.INGEST;
-         } else if (!ChunkyPressureTokenBucket.tryAcquire(inFlight, floor, var1, var25)) {
+         } else if (!generation && !ChunkyPressureTokenBucket.tryAcquire(inFlight, guaranteedWorkingCount(limit), limit, phase)) {
             reason = AdmissionWaits.Reason.RATE;
-         } else if (taskWaits.inFlight.compareAndSet(inFlight, inFlight + 1)) {
+         } else if (tryReserve(taskWaits, inFlight, turbo, now)) {
             taskWaits.admitted(inFlight + 1);
             return true;
          } else {
             reason = AdmissionWaits.Reason.CONTENTION;
          }
-         parkForPermit(taskWaits, reason);
+         parkForPermit(taskWaits, reason, reason == AdmissionWaits.Reason.INGEST ? ingestVersion : slotsVersion);
       }
 
       return false;
    }
 
-   static void logAdmissionWaits() {
-      waits.log("during");
+   private static boolean tryReserve(AdmissionWaits task, int inFlight, boolean turbo, long now) {
+      if (task != waits || activeTasks <= 0) return false;
+      if (!turbo) return task.inFlight.compareAndSet(inFlight, inFlight + 1);
+      return task.turbo.tryAcquire(task.inFlight, inFlight, SETTINGS.minimumWorkingCount, SETTINGS.maximumWorkingCount, now);
    }
 
-   private static void parkForPermit(AdmissionWaits taskWaits, AdmissionWaits.Reason reason) throws InterruptedException {
+   static void logAdmissionWaits() {
+      waits.log("during");
+      if (turboModeActive()) waits.turbo.log();
+   }
+
+   private static AdmissionWaits.Reason fullWindowReason(int limit) {
+      return limit < SETTINGS.maximumWorkingCount ? AdmissionWaits.Reason.PRESSURE : AdmissionWaits.Reason.WORKERS;
+   }
+
+   public static void signalTaskStop() {
+      waits.signalRelease();
+   }
+
+   static void signalIngestProgress() {
+      if (activeTasks > 0) waits.ingest.advance();
+   }
+
+   private static void parkForPermit(AdmissionWaits task, AdmissionWaits.Reason reason, long version) throws InterruptedException {
       if (Thread.interrupted()) throw new InterruptedException();
-      Thread thread = Thread.currentThread();
-      COMPLETION_WAITERS.add(thread);
-      try {
-         long started = System.nanoTime();
-         LockSupport.parkNanos(SETTINGS.permitPollNanos);
-         taskWaits.record(reason, System.nanoTime() - started);
-      } finally {
-         COMPLETION_WAITERS.remove(thread);
-      }
+      if (reason == AdmissionWaits.Reason.CONTENTION) return;
+      // Capacity changes also happen without callbacks (heap recovery, stop,
+      // optional services). Bound that fallback by one server tick.
+      long delay = switch (reason) {
+         case RATE -> SETTINGS.permitPollNanos;
+         case INGEST -> 25_000_000L;
+         default -> 50_000_000L;
+      };
+      AdmissionWaits.Progress progress = reason == AdmissionWaits.Reason.INGEST ? task.ingest : task.slots;
+      long started = System.nanoTime();
+      if (progress.await(version, delay)) task.record(reason, System.nanoTime() - started);
    }
 
    public static void releasePermit() {
@@ -757,12 +825,8 @@ public final class AdaptiveChunkController {
       while ((var0 = owner.inFlight.get()) > 0) {
          if (owner.inFlight.compareAndSet(var0, var0 - 1)) {
             if (owner != waits) return;
-            ChunkyPressureTokenBucket.onCompletion();
-
-            for (Thread var2 : COMPLETION_WAITERS) {
-               LockSupport.unpark(var2);
-            }
-
+            if (!turboModeActive() || owner.automaticBackground) ChunkyPressureTokenBucket.onCompletion();
+            owner.signalRelease();
             return;
          }
       }
@@ -770,8 +834,9 @@ public final class AdaptiveChunkController {
 
    private static int adjustedWorkingCount(PipelinePhaseController.Phase var0) {
       if (turboModeActive()) {
-         currentWorkingCount = SETTINGS.maximumWorkingCount;
-         return currentWorkingCount;
+         int limit = currentTurboChunkLimit();
+         currentWorkingCount = limit;
+         return limit;
       } else {
          long var1 = System.nanoTime();
          if (var1 - lastAdjustmentNanos < SETTINGS.adjustmentIntervalNanos) {
@@ -787,20 +852,7 @@ public final class AdaptiveChunkController {
                   int var7 = currentWorkingCount;
                   double var8 = frameTimeEwmaNanos;
                   double var10 = serverTickEwmaNanos / 1000000.0;
-                  if (turboModeActive()) {
-                     double var13 = heapRatio();
-                     boolean var5 = var10 >= SETTINGS.criticalTickMillis || var13 >= SETTINGS.criticalHeapRatio;
-                     boolean var15 = var5 || var10 >= SETTINGS.targetTickMillis || var13 >= SETTINGS.targetHeapRatio;
-                     boolean var12 = (var10 == 0.0 || var10 <= SETTINGS.targetTickMillis - 5.0) && var13 <= SETTINGS.healthyHeapRatio;
-                     if (var5) {
-                        var7 = Math.max(SETTINGS.minimumWorkingCount, Math.min(var6 - 3, var6 / 2));
-                     } else if (var15) {
-                        var7 = Math.max(SETTINGS.minimumWorkingCount, var6 - Math.max(1, var6 / 4));
-                     } else if (var12 && var1 - lastIncreaseNanos >= SETTINGS.increaseIntervalNanos) {
-                        lastIncreaseNanos = var1;
-                        var7 = Math.min(SETTINGS.maximumWorkingCount, var6 + 1);
-                     }
-                  } else if (!clientFocused && SETTINGS.fullSpeedWhenUnfocused) {
+                  if (!clientFocused && SETTINGS.fullSpeedWhenUnfocused) {
                      var7 = SETTINGS.maximumWorkingCount;
                   } else {
                      double var35 = taskBaselineFrameTimeNanos > 0.0 ? 1.0E9 / taskBaselineFrameTimeNanos : SETTINGS.minimumTargetFps;
@@ -994,8 +1046,9 @@ public final class AdaptiveChunkController {
 
    private static int adjustedOpenClLimit(long var0, int var2, int var3) {
       if (turboModeActive()) {
-         currentOpenClLimit = var3;
-         return var3;
+         int limit = waits.turbo.limit(var2, var3);
+         currentOpenClLimit = limit;
+         return limit;
       } else {
          int var4 = currentOpenClLimit;
          if (var4 >= var2 && var4 <= var3) {
@@ -1011,16 +1064,7 @@ public final class AdaptiveChunkController {
                      int var7;
                      int var8 = var7 = clamp(currentOpenClLimit, var2, var3);
                      AdaptiveChunkController.Pressure var9 = readPressure();
-                     if (turboModeActive()) {
-                        if (var9.critical) {
-                           var8 = Math.max(var2, Math.min(var7 - 2, Math.max(1, var7 / 2)));
-                        } else if (var9.pressured) {
-                           var8 = Math.max(var2, var7 - Math.max(1, var7 / 4));
-                        } else if (var9.healthy && var0 - lastOpenClIncreaseNanos >= SETTINGS.openClIncreaseIntervalNanos) {
-                           lastOpenClIncreaseNanos = var0;
-                           var8 = Math.min(var3, var7 + 1);
-                        }
-                     } else if (!clientFocused && SETTINGS.fullSpeedWhenUnfocused) {
+                     if (!clientFocused && SETTINGS.fullSpeedWhenUnfocused) {
                         var8 = var3;
                      } else if (var9.critical) {
                         var8 = Math.max(var2, Math.min(var7 - 2, Math.max(1, var7 / 2)));
@@ -1085,11 +1129,15 @@ public final class AdaptiveChunkController {
       long var15 = var14.maxMemory();
       long var17 = var14.totalMemory() - var14.freeMemory();
       double var19 = var15 > 0L ? (double)var17 / (double)var15 : 0.0;
-      boolean var21 = turboModeActive();
-      boolean var22 = !var21 && var10 >= 1.3 || var12 >= SETTINGS.criticalTickMillis || var19 >= SETTINGS.criticalHeapRatio;
-      boolean var23 = var22 || !var21 && var10 >= 1.08 || var12 >= SETTINGS.targetTickMillis || var19 >= SETTINGS.targetHeapRatio;
-      boolean var24 = (var21 || var10 == 0.0 || var10 <= 0.94)
-         && (var12 == 0.0 || var12 <= SETTINGS.targetTickMillis - 5.0)
+      boolean generation = generationPriorityActive();
+      int frame = generation ? 0 : Integer.getInteger("plaincraft.autotune.framePressure", 0);
+      int heap = Integer.getInteger("plaincraft.autotune.heapPressure", 0);
+      boolean var22 = heap >= 3 || var19 >= SETTINGS.criticalHeapRatio
+         || !generation && (frame >= 3 || var10 >= 1.3 || var12 >= SETTINGS.criticalTickMillis);
+      boolean var23 = var22 || heap >= 2 || var19 >= SETTINGS.targetHeapRatio
+         || !generation && (frame >= 2 || var10 >= 1.08 || var12 >= SETTINGS.targetTickMillis);
+      boolean var24 = !var23 && (generation || var10 == 0.0 || var10 <= 0.94)
+         && (generation || var12 == 0.0 || var12 <= SETTINGS.targetTickMillis - 5.0)
          && var19 <= SETTINGS.healthyHeapRatio;
       double var25 = var8 > 0.0 ? 1.0E9 / var8 : 0.0;
       return new AdaptiveChunkController.Pressure(var22, var23, var24, var25, var12, var19);
@@ -1167,10 +1215,6 @@ public final class AdaptiveChunkController {
       );
    }
 
-   private static boolean hardMemoryEmergency() {
-      return heapRatio() >= 0.96;
-   }
-
    private static void updateTurboFrameLimit(Object var0) {
       try {
          Object var3 = maxFpsOption;
@@ -1226,7 +1270,7 @@ public final class AdaptiveChunkController {
    private static boolean shouldApplyTurboFrameLimit(Object var0) throws ReflectiveOperationException {
       if (!turboModeActive()) {
          return false;
-      } else if (!clientFocused) {
+      } else if (!clientFocused || IntegratedServerPauseBridge.active()) {
          return true;
       } else {
          Field var2 = currentScreenField;

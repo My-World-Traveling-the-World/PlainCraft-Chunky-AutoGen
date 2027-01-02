@@ -39,7 +39,7 @@ public final class TaskMemoryTelemetry {
             if (LAST_PERIODIC_NANOS.compareAndSet(var2, var0)) {
                log("during-chunky", TaskMemoryTelemetry.Snapshot.capture(), taskStart);
                AdaptiveChunkController.logAdmissionWaits();
-               maybeRequestHeapDumpOnCriticalHeap();
+               if (Boolean.getBoolean("plaincraft.chunky.heapDumpOnPressure")) maybeRequestHeapDumpOnCriticalHeap();
             }
          }
       }
