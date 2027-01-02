@@ -324,7 +324,9 @@ public final class PlainCraftChunkyManualScreen extends Screen {
             text = "选区已检查完毕";
             color = GREEN;
         } else if (text.isEmpty()) {
-            if (task.active()) {
+            if (task.state() == MenuTask.State.RUNNING && AdaptiveChunkController.waitingForHeap()) {
+                text = "内存恢复后自动继续";
+            } else if (task.active()) {
                 text = "关闭菜单后继续生成";
                 color = GREEN;
             } else if (!message.isEmpty()) {

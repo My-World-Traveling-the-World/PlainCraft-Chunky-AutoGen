@@ -13,7 +13,6 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.Map.Entry;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -662,7 +661,6 @@ public final class HugeTreeRegionCoordinator {
       private final ReentrantLock lock = new ReentrantLock();
       private final RegionStateBarrier barrier = new RegionStateBarrier();
       private final ConcurrentHashMap<Long, HugeTreeRegionCoordinator.Request> pending = new ConcurrentHashMap<>();
-      private final Set<Long> scanned = ConcurrentHashMap.newKeySet();
       private final byte[] scanBitmap = new byte[128];
       private volatile boolean scanIndexLoaded;
       private volatile int treeCount = -1;
@@ -686,7 +684,7 @@ public final class HugeTreeRegionCoordinator {
       private HugeTreeRegionCoordinator.Request request(Object var1, int var2, int var3) {
          this.loadScanIndex();
          long var4 = HugeTreeRegionCoordinator.chunkKey(var2, var3);
-         return !this.scanned.contains(var4) && !Files.isRegularFile(this.fullRegionMarker())
+         return !isScanned(var2, var3) && !Files.isRegularFile(this.fullRegionMarker())
             ? this.pending.computeIfAbsent(var4, var3x -> new HugeTreeRegionCoordinator.Request(var1, var2, var3))
             : null;
       }
@@ -718,8 +716,9 @@ public final class HugeTreeRegionCoordinator {
          for (HugeTreeRegionCoordinator.Request var6 : var1) {
             long var7 = HugeTreeRegionCoordinator.chunkKey(var6.chunkX, var6.chunkZ);
             if (var3) {
-               this.scanned.add(var7);
-               markBitmap(this.scanBitmap, var6.chunkX, var6.chunkZ);
+               synchronized (this) {
+                  markBitmap(this.scanBitmap, var6.chunkX, var6.chunkZ);
+               }
                this.dirtyScans++;
             }
 
@@ -736,8 +735,8 @@ public final class HugeTreeRegionCoordinator {
          }
       }
 
-      private boolean isScanned(int var1, int var2) {
-         return this.scanned.contains(HugeTreeRegionCoordinator.chunkKey(var1, var2));
+      private synchronized boolean isScanned(int chunkX, int chunkZ) {
+         return bitmapContains(scanBitmap, chunkX, chunkZ);
       }
 
       private synchronized void loadScanIndex() {
@@ -748,24 +747,15 @@ public final class HugeTreeRegionCoordinator {
                   byte[] var2 = Files.readAllBytes(var1);
                   if (var2.length == this.scanBitmap.length) {
                      System.arraycopy(var2, 0, this.scanBitmap, 0, this.scanBitmap.length);
-
-                     for (int var3 = 0; var3 < 32; var3++) {
-                        for (int var4 = 0; var4 < 32; var4++) {
-                           int var5 = this.regionX * 32 + var4;
-                           int var6 = this.regionZ * 32 + var3;
-                           if (bitmapContains(this.scanBitmap, var5, var6)) {
-                              this.scanned.add(HugeTreeRegionCoordinator.chunkKey(var5, var6));
-                           }
-                        }
-                     }
                   } else {
                      ByteBuffer var8 = ByteBuffer.wrap(var2).order(ByteOrder.BIG_ENDIAN);
 
                      while (var8.remaining() >= 8) {
                         int var9 = var8.getInt();
                         int var10 = var8.getInt();
-                        this.scanned.add(HugeTreeRegionCoordinator.chunkKey(var9, var10));
-                        markBitmap(this.scanBitmap, var9, var10);
+                        if ((var9 >> 5) == regionX && (var10 >> 5) == regionZ) {
+                           markBitmap(this.scanBitmap, var9, var10);
+                        }
                      }
 
                      this.dirtyScans = 64;

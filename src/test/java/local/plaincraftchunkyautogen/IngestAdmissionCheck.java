@@ -75,6 +75,7 @@ public final class IngestAdmissionCheck {
         checkSaveShutdown();
         checkDispatchDuringSaveDrain();
         checkJobTiming();
+        TaskMemoryTelemetryCheck.run();
         System.out.println("PASS Chunky producer admission: pressure, drain, probe, replacement, shutdown");
     }
 
@@ -164,17 +165,17 @@ public final class IngestAdmissionCheck {
             }
         }
         budget.adjust(5 * second, 0.94, 3);
-        if (!budget.suspended(6 * second) || budget.suspended(7 * second) || budget.limit(4, 28) != 1) {
-            throw new AssertionError("堆紧急时应暂停新提交，两秒后仅允许一块探测");
+        if (!budget.suspended(7 * second) || budget.chunkLimit(4, 28) != 0 || budget.limit(1, 16) != 1) {
+            throw new AssertionError("堆临界时只允许已提交任务使用 OpenCL 排空");
         }
-        var probe = new AtomicInteger();
-        if (!budget.tryAcquire(probe, 0, 4, 28, 7 * second)) throw new AssertionError("探测额度未发放");
-        probe.decrementAndGet();
-        if (budget.tryAcquire(probe, 0, 4, 28, 7 * second) || !budget.suspended(8 * second)) {
-            throw new AssertionError("探测额度重复发放");
+        if (budget.waitingForHeap() || budget.claimColdCacheTrim(6 * second) || !budget.claimColdCacheTrim(7 * second)
+                || !budget.waitingForHeap() || budget.claimColdCacheTrim(8 * second)) {
+            throw new AssertionError("一次持续高压只能领取一次冷缓存清理");
         }
         budget.adjust(8 * second, 0.69, 0);
-        if (budget.suspended(8 * second) || budget.limit(4, 28) != 4) throw new AssertionError("排空后应低并发恢复");
+        if (budget.waitingForHeap() || budget.suspended(8 * second) || budget.limit(4, 28) != 4) {
+            throw new AssertionError("排空后应低并发恢复");
+        }
         for (int i = 1; i <= 7; i++) budget.adjust((8 + i) * second, 0.63, 0);
         if (budget.limit(4, 28) != 28) throw new AssertionError("压力解除后未恢复全部额度");
         if (TurboBudget.fallbackPressure(0.67, 0.01) != 0 || TurboBudget.fallbackPressure(0.80, 0.03) != 2
@@ -213,6 +214,18 @@ public final class IngestAdmissionCheck {
             if (!generation.suspended(5 * second + 1)) throw new AssertionError("采样间隔内达到临界值仍应暂停");
             generation.sample(6 * second, 0.91, false, true);
             if (!generation.suspended(6 * second)) throw new AssertionError("临界区间内提前放行");
+            generation.sample(8 * second, 0.91, false, true);
+            var probe = new AtomicInteger();
+            if (!generation.tryAcquire(probe, 0, 4, 28, 8 * second)) throw new AssertionError("回收后有余量时应允许探测");
+            probe.decrementAndGet();
+            if (generation.tryAcquire(probe, 0, 4, 28, 8 * second) || !generation.suspended(9 * second)) {
+                throw new AssertionError("多个维度重复取得同一探测额度");
+            }
+            generation.sample(10 * second, 0.96, false, true);
+            if (generation.tryAcquire(probe, 0, 4, 28, 10 * second)) throw new AssertionError("旧回收读数掩盖了临界堆用量");
+            System.setProperty(heap, "3");
+            checkLongPressure(8, 93, 89);
+            checkLongPressure(16, 96, 92);
             System.clearProperty(retained);
             System.setProperty(heap, "0");
             AdaptiveChunkController.worldStarting(true);
@@ -281,6 +294,31 @@ public final class IngestAdmissionCheck {
         VoxyMemoryTuning.dedicatedThreads(1, false);
         if (VoxyMemoryTuning.sharedWorkers()) throw new AssertionError("切回独立模式后应恢复动态调度");
         System.out.println("PASS Turbo: 28/16 -> 21/12 -> 14/8 -> 4/2, probe, recovery, actual admission, Voxy sharing");
+    }
+
+    private static void checkLongPressure(int heapGiB, int stop, int resume) {
+        var budget = new TurboBudget((long) heapGiB << 30);
+        var inFlight = new AtomicInteger(1);
+        long second = TimeUnit.SECONDS.toNanos(1);
+        System.setProperty("plaincraft.autotune.afterGcPercent", Integer.toString(resume));
+        budget.sample(second, stop / 100.0, false, true);
+        inFlight.decrementAndGet();
+        // 重放四小时内的每个旧探测期限，包含回差区与逐步升高的回收后占用。
+        for (int elapsed = 2; elapsed <= 14_400; elapsed += 2) {
+            long now = (elapsed + 1) * second;
+            int retained = Math.min(98, resume + elapsed / 1_440);
+            System.setProperty("plaincraft.autotune.afterGcPercent", Integer.toString(retained));
+            budget.sample(now, (retained + 1) / 100.0, false, true);
+            if (budget.chunkLimit(4, 32) != 0 || !budget.suspended(now)
+                    || budget.tryAcquire(inFlight, 0, 4, 32, now)) {
+                throw new AssertionError("持续堆压力下重新发放了区块，elapsed=" + elapsed);
+            }
+        }
+        long recovered = 14_402 * second;
+        budget.sample(recovered, (resume - 1) / 100.0, false, true);
+        if (budget.chunkLimit(4, 32) != 4 || !budget.tryAcquire(inFlight, 0, 4, 32, recovered)) {
+            throw new AssertionError("实际堆已恢复，过期回收读数阻止了低并发恢复");
+        }
     }
 
     private static void checkSparseDeliveries() {

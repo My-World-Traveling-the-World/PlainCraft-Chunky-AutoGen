@@ -13,6 +13,7 @@
 - **巨树区域读取兼容**。巨树自带区域读取补丁时，由巨树判断邻块状态并读取结构引用。AutoGen 继续负责精查计时、高度和状态缓存。早期巨树版本可沿用 AutoGen 的读取路径。
 - **自动与触发式 Chunky 预生成**：根据 `startupDelaySeconds`、玩家移动距离（`movementThresholdChunks`）和维度切换/远距离传送（`teleportAutoTaskEnabled`）自动创建并管理 Chunky 圆形/同心圆预生成任务，且每个存档仅执行一次开局任务（通过 `<world>/plaincraft-chunky-autogen-startup.properties` 标记）。
 - **预生成与跑图调度**。Turbo 手动任务和开局任务按堆压力及远景积压控制新提交。普通跑图优先保证帧率。自动后台任务会在前台帧率紧张时让出算力。
+- **长时间预生成**。8 GiB 堆用到 93% 时停发新块，排空在途任务并回收冷缓存。低于 89% 后自动恢复并发。菜单显示内存等待状态，日志按任务记录各模组缓存变化。[内存诊断](docs/guide/configuration.md#内存诊断)
 - **Voxy 背压与线程调优**。普通跑图跳过 Chunky 来源栈扫描，摄取和保存按服务独立登记。预生成时复用同一次来源判断，按队列积压与延迟调整调度。
 - **昼夜循环自动冻结（已合入 `ChunkyTimeFreeze`）**：通过 `ChunkyRuntimeApi.hasActiveTasks()` 轮询预生成任务状态，仅在原本开启 `doDaylightCycle` 时自动暂停昼夜循环，任务结束或异常退出恢复后自动归还；互斥替代旧独立包 `plaincraft_chunky_time_freeze`。
 - **手动预生成菜单**。默认按 **`P`** 打开，支持当前位置圆形、全部已发布长城群系、黄金树直线和圣名之城直线。预检显示就绪区域数，生成时显示已检查区块数及剩余数量。关闭菜单后任务继续运行。

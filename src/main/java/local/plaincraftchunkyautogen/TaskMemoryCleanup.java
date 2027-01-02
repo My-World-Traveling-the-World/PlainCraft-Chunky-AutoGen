@@ -1,30 +1,50 @@
 package local.plaincraftchunkyautogen;
 
 public final class TaskMemoryCleanup {
-   private TaskMemoryCleanup() {
+   private TaskMemoryCleanup() {}
+
+   /** Approximate retained payloads only. Submitted sections belong to Voxy's accounting. */
+   static long estimatedCacheBytes() {
+      return TreeShapeBlueprintCache.estimatedBytes()
+            + DetailedDetectionRegionCache.heightTiles() * 1024L
+            + DetailedDetectionStateIndex.estimatedBytes()
+            + TreePlacerRegionIndex.estimatedBytes()
+            + TreePlacementIdempotency.trees() * 256L
+            + HugeTreeDetectionPreparationCache.preparationEntries() * 160L
+            + TrekStructureHeightCache.cachedEntries() * 64L
+            + ChunkyGeneratedIndex.size() * 88L
+            + VoxyNewChunkIngestTracker.pendingMarkers() * 64L;
    }
 
+   /** Only derived data may be dropped while the task is paused. Keep pending writes and detection locks. */
+   static void releaseColdCaches() {
+      long before = estimatedCacheBytes();
+      long slices = TreeShapeBlueprintCache.estimatedBytes();
+      long tiles = DetailedDetectionRegionCache.heightTiles();
+      trimDerivedData();
+      DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Heap pressure trim: estimatedCacheMiB=%.2f->%.2f, treeShardMiB=%.2f, heightTiles=%d.%n",
+            before / 1048576.0, estimatedCacheBytes() / 1048576.0, slices / 1048576.0, tiles);
+   }
+
+   private static void trimDerivedData() {
+      TreeShapeBlueprintCache.clear();
+      DetailedDetectionRegionCache.clearCaches();
+      TrekStructureHeightCache.clearCaches();
+   }
+
+   /** Called only when the last concurrent generation task finishes. */
    public static void releaseAfterTask() {
-      run("DetailedDetection region cache", DetailedDetectionRegionCache::clearCaches);
-      run("DetailedDetection state index", DetailedDetectionStateIndex::clear);
-      run("TreePlacer region index", TreePlacerRegionIndex::clear);
-      run("tree blueprint cache", TreeShapeBlueprintCache::clear);
-      run("Huge Trees SingleFlight", HugeTreeDetectionSingleFlight::reset);
-      run("Huge Trees preparation cache", HugeTreeDetectionPreparationCache::reset);
-      run("Trek structure height cache", TrekStructureHeightCache::resetTelemetry);
-      run("Voxy new-chunk markers", VoxyNewChunkIngestTracker::resetTelemetry);
-      DiagnosticLog.infof(
-         "[PlainCraft Chunky AutoGen] Task-scoped memory cleanup completed: trackedTasks=%d, callbacks=%d.%n",
-         ChunkyTaskDrain.trackedTasks(),
-         ChunkyTaskDrain.totalInFlight()
-      );
+      trimDerivedData();
+      VoxyNewChunkIngestTracker.resetTelemetry();
    }
 
-   private static void run(String var0, Runnable var1) {
-      try {
-         var1.run();
-      } catch (Throwable var3) {
-         System.err.println("[PlainCraft Chunky AutoGen] Failed to release " + var0 + ": " + var3);
-      }
+   static void releaseWorld() {
+      releaseAfterTask();
+      TreePlacementIdempotency.reset();
+      HugeTreeDetectionSingleFlight.reset();
+      HugeTreeDetectionPreparationCache.reset();
+      TreePlacerRegionIndex.clear();
+      DetailedDetectionStateIndex.clear();
+      ChunkyGeneratedIndex.releaseWorld();
    }
 }

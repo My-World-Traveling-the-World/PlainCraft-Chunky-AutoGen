@@ -7,40 +7,62 @@ import java.lang.management.ManagementFactory;
 import java.lang.management.MemoryUsage;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class TaskMemoryTelemetry {
    private static final long MEBIBYTE = 1048576L;
-   private static final AtomicLong EPOCH = new AtomicLong();
-   private static volatile TaskMemoryTelemetry.Snapshot taskStart = TaskMemoryTelemetry.Snapshot.capture();
-   private static final AtomicLong LAST_PERIODIC_NANOS = new AtomicLong();
-   private static final long PERIODIC_INTERVAL_NANOS = 60000000000L;
+   private static final long PERIODIC_INTERVAL_NANOS = TimeUnit.MINUTES.toNanos(1);
+   private static final int[] FOLLOW_UP_DELAYS = {10, 20, 30, 60, 180};
+   private static volatile TaskMemoryTelemetry current;
    private static final AtomicBoolean HEAP_DUMP_REQUESTED = new AtomicBoolean();
    private static final double HEAP_DUMP_RATIO = 0.97;
    private static final long HEAP_DUMP_MAX_HEAP_BYTES = 8589934592L;
    private static final String HEAP_DUMP_MAX_HEAP_BYTES_TEXT = "8 GiB";
    private static final double HEAP_DUMP_FREE_SPACE_FACTOR = 1.2;
 
-   private TaskMemoryTelemetry() {
-   }
+   // The controller groups overlapping dimensions into one continuous run.
+   // Never retain a world or a cache supplier across runs.
+   private final Snapshot start = Snapshot.capture();
+   private final Map<String, Long> initialCaches = HeapDiagnostics.readCaches();
+   private final AtomicLong lastPeriodic = new AtomicLong(System.nanoTime());
+   private volatile boolean finished;
+   private volatile long previousHighGc = -1;
+
+   private TaskMemoryTelemetry() {}
 
    public static void onTaskStart() {
-      EPOCH.incrementAndGet();
-      taskStart = TaskMemoryTelemetry.Snapshot.capture();
-      log("start", taskStart, taskStart);
+      var run = new TaskMemoryTelemetry();
+      current = run;
+      log("start", run.start, run.start);
+      HeapDiagnostics.logCaches("start", run.initialCaches, run.initialCaches);
    }
 
    public static void maybeSamplePeriodic() {
-      if (AdaptiveChunkController.hasActiveTasks()) {
-         long var0 = System.nanoTime();
-         long var2 = LAST_PERIODIC_NANOS.get();
-         if (var2 == 0L || var0 - var2 >= 60000000000L) {
-            if (LAST_PERIODIC_NANOS.compareAndSet(var2, var0)) {
-               log("during-chunky", TaskMemoryTelemetry.Snapshot.capture(), taskStart);
-               AdaptiveChunkController.logAdmissionWaits();
-               if (Boolean.getBoolean("plaincraft.chunky.heapDumpOnPressure")) maybeRequestHeapDumpOnCriticalHeap();
-            }
+      var run = current;
+      if (run == null || run.finished) return;
+      long last = run.lastPeriodic.get();
+      long now = System.nanoTime();
+      if (now - last < PERIODIC_INTERVAL_NANOS || !run.lastPeriodic.compareAndSet(last, now)) return;
+
+      var snapshot = Snapshot.capture();
+      var caches = HeapDiagnostics.readCaches();
+      if (run != current || run.finished) return;
+      log("during-chunky", snapshot, run.start);
+      HeapDiagnostics.logCaches("during-chunky", caches, run.initialCaches);
+      AdaptiveChunkController.logAdmissionWaits();
+      if (Boolean.getBoolean("plaincraft.chunky.heapDumpOnPressure")) {
+         maybeRequestHeapDumpOnCriticalHeap();
+      } else if (Boolean.getBoolean("plaincraft.chunky.heapHistogramOnPressure")) {
+         int retained = Integer.getInteger("plaincraft.autotune.afterGcPercent", -1);
+         boolean high = retained >= 86 || (retained < 0 && snapshot.heapMax > 0 && snapshot.heapUsed >= snapshot.heapMax * .93);
+         long previous = run.previousHighGc;
+         run.previousHighGc = high ? snapshot.gcCollections : -1;
+         if (high && previous >= 0 && snapshot.gcCollections > previous) {
+            HeapDiagnostics.requestHistogram();
          }
       }
    }
@@ -53,15 +75,15 @@ public final class TaskMemoryTelemetry {
             return;
          }
 
-         if ((double)var0.heapUsed / (double)var1 < 0.97) {
+         if ((double)var0.heapUsed / (double)var1 < HEAP_DUMP_RATIO) {
             return;
          }
 
-         if (var0.heapUsed > 8589934592L) {
+         if (var0.heapUsed > HEAP_DUMP_MAX_HEAP_BYTES) {
             DiagnosticLog.infof(
                "[PlainCraft Chunky AutoGen] Heap dump skipped: heap=%dMB exceeds the %s safety cap (dumping this size froze the JVM for tens of seconds and ZGC hprof is always truncated anyway).%n",
-               var0.heapUsed / 1048576L,
-               "8 GiB"
+               var0.heapUsed / MEBIBYTE,
+               HEAP_DUMP_MAX_HEAP_BYTES_TEXT
             );
             return;
          }
@@ -71,18 +93,18 @@ public final class TaskMemoryTelemetry {
 
          try {
             long var4 = Files.getFileStore(var3).getUsableSpace();
-            long var6 = (long)((double)var0.heapUsed * 1.2);
+            long var6 = (long)(var0.heapUsed * HEAP_DUMP_FREE_SPACE_FACTOR);
             if (var4 < var6) {
                DiagnosticLog.infof(
                   "[PlainCraft Chunky AutoGen] Heap dump skipped: %dMB free space is below the %dMB required for a %dMB heap.%n",
-                  var4 / 1048576L,
-                  var6 / 1048576L,
-                  var0.heapUsed / 1048576L
+                  var4 / MEBIBYTE,
+                  var6 / MEBIBYTE,
+                  var0.heapUsed / MEBIBYTE
                );
                return;
             }
          } catch (Throwable var8) {
-            DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Heap dump free-space probe failed (continuing): %s.%n", var8.toString());
+            DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Heap dump free-space probe failed (continuing): %s.%n", var8.getClass().getSimpleName());
          }
 
          if (!HEAP_DUMP_REQUESTED.compareAndSet(false, true)) {
@@ -101,59 +123,47 @@ public final class TaskMemoryTelemetry {
 
          var5.dumpHeap(var10.toAbsolutePath().toString(), false);
          DiagnosticLog.infof(
-            "[PlainCraft Chunky AutoGen] Heap dump written at %.0f%% heap: %s.%n", (double)var0.heapUsed / (double)var1 * 100.0, var10.toAbsolutePath()
+            "[PlainCraft Chunky AutoGen] Heap dump written at %.0f%% heap: %s.%n", (double)var0.heapUsed / (double)var1 * 100.0, var10
          );
       } catch (Throwable var9) {
-         DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Heap dump request failed (ignored): %s.%n", var9.toString());
+         DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Heap dump request failed (ignored): %s.%n", var9.getClass().getSimpleName());
       }
    }
 
    public static void onTaskEnd() {
-      long var0 = EPOCH.get();
-      TaskMemoryTelemetry.Snapshot var2 = taskStart;
-      log("end", TaskMemoryTelemetry.Snapshot.capture(), var2);
-      Thread var3 = new Thread(() -> sampleAfterTask(var0, var2), "PlainCraft post-Chunky memory sampler");
-      var3.setDaemon(true);
-      var3.setPriority(4);
-      var3.start();
+      var run = current;
+      if (run == null || run.finished) return;
+      run.finished = true;
+      log("end", Snapshot.capture(), run.start);
+      HeapDiagnostics.logCaches("end", HeapDiagnostics.readCaches(), run.initialCaches);
+      run.sampleAfterTask(0, 0);
    }
 
-   private static void sampleAfterTask(long var0, TaskMemoryTelemetry.Snapshot var2) {
-      int[] var3 = new int[]{10, 20, 30, 60, 180};
-      int var4 = 0;
-
-      for (int var8 : var3) {
-         try {
-            Thread.sleep((long)var8 * 1000L);
-         } catch (InterruptedException var10) {
-            Thread.currentThread().interrupt();
-            return;
-         }
-
-         var4 += var8;
-         if (EPOCH.get() != var0 || AdaptiveChunkController.hasActiveTasks()) {
-            return;
-         }
-
-         log("end+" + var4 + "s", TaskMemoryTelemetry.Snapshot.capture(), var2);
-      }
+   private void sampleAfterTask(int index, int elapsed) {
+      if (index >= FOLLOW_UP_DELAYS.length) return;
+      int delay = FOLLOW_UP_DELAYS[index];
+      CompletableFuture.delayedExecutor(delay, TimeUnit.SECONDS).execute(() -> {
+         if (current != this || AdaptiveChunkController.hasActiveTasks()) return;
+         log("end+" + (elapsed + delay) + "s", Snapshot.capture(), start);
+         sampleAfterTask(index + 1, elapsed + delay);
+      });
    }
 
-   private static void log(String var0, TaskMemoryTelemetry.Snapshot var1, TaskMemoryTelemetry.Snapshot var2) {
+   private static void log(String phase, Snapshot snapshot, Snapshot baseline) {
       DiagnosticLog.infof(
          "[PlainCraft Chunky AutoGen] Memory telemetry %s: heap=%dMB used/%dMB committed/%dMB max, heapDelta=%+dMB, nonHeap=%dMB, direct=%dMB/%d buffers, mapped=%dMB/%d buffers, gc=%d collections/%dms since task start, chunkyCap=%s.%n",
-         var0,
-         var1.heapUsed / 1048576L,
-         var1.heapCommitted / 1048576L,
-         var1.heapMax / 1048576L,
-         (var1.heapUsed - var2.heapUsed) / 1048576L,
-         var1.nonHeapUsed / 1048576L,
-         var1.directBytes / 1048576L,
-         var1.directBuffers,
-         var1.mappedBytes / 1048576L,
-         var1.mappedBuffers,
-         Math.max(0L, var1.gcCollections - var2.gcCollections),
-         Math.max(0L, var1.gcMillis - var2.gcMillis),
+         phase,
+         snapshot.heapUsed / MEBIBYTE,
+         snapshot.heapCommitted / MEBIBYTE,
+         snapshot.heapMax / MEBIBYTE,
+         (snapshot.heapUsed - baseline.heapUsed) / MEBIBYTE,
+         snapshot.nonHeapUsed / MEBIBYTE,
+         snapshot.directBytes / MEBIBYTE,
+         snapshot.directBuffers,
+         snapshot.mappedBytes / MEBIBYTE,
+         snapshot.mappedBuffers,
+         Math.max(0L, snapshot.gcCollections - baseline.gcCollections),
+         Math.max(0L, snapshot.gcMillis - baseline.gcMillis),
          System.getProperty("chunky.maxWorkingCount", "unset")
       );
    }

@@ -65,7 +65,7 @@ public final class TreePlacerTelemetry {
 
    public static void onTaskEnd() {
       DiagnosticLog.infof(
-         "[PlainCraft Chunky AutoGen] TreePlacer telemetry: start=%d/%.1fms, detection=%d/%.1fms, place=%d/%.1fms, regionIndex=%d hits/%d misses/%.1fms/%d cached/%d evicted, detectionState=%d hits/%d misses/%.1fms/%d cached/%d records/%d prewarmed/%d evicted/%dKB, shapeDecode=%d hits/%d misses/%.1fms, surfaceHeight=%d hits/%d misses, chunkStatus=%d hits/%d misses, regionCaches=%d, blueprints=%d hits/%d misses, shardIndexes=%d hits/%d misses/%.1fms, records=%d raw/%d placed, idempotency=%d commits/%d skips/%d trees.%n",
+         "[PlainCraft Chunky AutoGen] TreePlacer telemetry: start=%d/%.1fms, detection=%d/%.1fms, place=%d/%.1fms, regionIndex=%d hits/%d misses/%.1fms/%d cached/%d evicted, detectionState=%d hits/%d misses/%.1fms/%d cached/%d records/%d prewarmed/%d evicted/%dKB, shapeDecode=%d hits/%d misses/%.1fms, surfaceHeight=%d hits/%d misses, chunkStatus=%d hits/%d misses, regionCaches=%d, shardIndexes=%d hits/%d misses/%.1fms/%dKB, records=%d raw/%d placed, idempotency=%d commits/%d skips/%d trees.%n",
          START_CALLS.get(),
          millis(START_NANOS.get()),
          DETECTION_CALLS.get(),
@@ -93,11 +93,10 @@ public final class TreePlacerTelemetry {
          DetailedDetectionRegionCache.statusHits(),
          DetailedDetectionRegionCache.statusMisses(),
          DetailedDetectionRegionCache.regionCount(),
-         TreeShapeBlueprintCache.blueprintHits(),
-         TreeShapeBlueprintCache.blueprintMisses(),
          TreeShapeBlueprintCache.indexHits(),
          TreeShapeBlueprintCache.indexMisses(),
          millis(TreeShapeBlueprintCache.buildNanos()),
+         TreeShapeBlueprintCache.estimatedBytes() / 1024L,
          TreeShapeBlueprintCache.rawRecords(),
          TreeShapeBlueprintCache.shardRecords(),
          TreePlacementIdempotency.commits(),
@@ -120,12 +119,6 @@ public final class TreePlacerTelemetry {
          DetailedDetectionRegionCache.structureMisses(),
          millis(DetailedDetectionRegionCache.structureQueryNanos()),
          DetailedDetectionRegionCache.preparedRegions()
-      );
-      DiagnosticLog.infof(
-         "[PlainCraft Chunky AutoGen] Tree blueprint orientations: hits=%d, misses=%d, compile=%.1fms.%n",
-         TreeShapeBlueprintCache.orientationHits(),
-         TreeShapeBlueprintCache.orientationMisses(),
-         millis(TreeShapeBlueprintCache.orientationNanos())
       );
       HugeTreeRegionCoordinator.logBarrierTelemetry();
       VoxyIngestBatchScheduler.logTelemetry();
@@ -153,7 +146,6 @@ public final class TreePlacerTelemetry {
          DetailedDetectionStateIndex.highWaterRegions(),
          DetailedDetectionStateIndex.evictions()
       );
-      TreeShapeBlueprintCache.clear();
    }
 
    private static void record(ThreadLocal<Long> var0, AtomicLong var1, AtomicLong var2) {

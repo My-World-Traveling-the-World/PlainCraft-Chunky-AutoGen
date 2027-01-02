@@ -1,5 +1,7 @@
 package local.plaincraftchunkyautogen.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import java.nio.ByteBuffer;
 import java.util.List;
 import local.plaincraftchunkyautogen.DetailedDetectionRegionCache;
@@ -15,9 +17,7 @@ import net.minecraft.world.level.chunk.ChunkGenerator;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Pseudo
 @Mixin(
@@ -25,47 +25,25 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
    remap = false
 )
 public abstract class TreeDetailedDetectionTelemetryMixin {
-   @Inject(
-      method = {"test"},
-      at = {@At("HEAD")},
-      remap = false,
-      require = 0
-   )
-   private static void plaincraft$beginDetection(
-      LevelAccessor var0,
-      ServerLevel var1,
-      ChunkGenerator var2,
-      String var3,
-      ChunkPos var4,
-      int var5,
-      int var6,
-      int var7,
-      int var8,
-      String var9,
-      String var10,
-      int var11,
-      int var12,
-      CallbackInfo var13
+   @WrapMethod(method = "test", remap = false, require = 0)
+   private static void plaincraft$detect(
+      LevelAccessor level, ServerLevel server, ChunkGenerator generator, String dimension, ChunkPos chunk,
+      int fromX, int fromZ, int toX, int toZ, String tree, String shape, int x, int z, Operation<Void> original
    ) {
-      HugeTreeDetectionPreparationCache.enterTree(var1, var9, var10, var11, var12);
-      HugeTreeDetectionSingleFlight.enter(var1, var3, var9, var10, var11, var12);
-      TreePlacerTelemetry.beginDetection();
-      DetailedDetectionRegionCache.enter(var1, var3, var4.x >> 5, var4.z >> 5, var5, var6, var7, var8);
-      DetailedDetectionStateIndex.enter(var11, var12);
-   }
-
-   @Inject(
-      method = {"test"},
-      at = {@At("RETURN")},
-      remap = false,
-      require = 0
-   )
-   private static void plaincraft$endDetection(CallbackInfo var0) {
-      DetailedDetectionRegionCache.exit();
-      DetailedDetectionStateIndex.exit();
-      TreePlacerTelemetry.endDetection();
-      HugeTreeDetectionSingleFlight.exit();
-      HugeTreeDetectionPreparationCache.exitWorld();
+      HugeTreeDetectionPreparationCache.enterTree(server, tree, shape, x, z);
+      try {
+         HugeTreeDetectionSingleFlight.enter(server, dimension, tree, shape, x, z);
+         TreePlacerTelemetry.beginDetection();
+         DetailedDetectionRegionCache.enter(server, dimension, chunk.x >> 5, chunk.z >> 5, fromX, fromZ, toX, toZ);
+         DetailedDetectionStateIndex.enter(x, z);
+         original.call(level, server, generator, dimension, chunk, fromX, fromZ, toX, toZ, tree, shape, x, z);
+      } finally {
+         DetailedDetectionRegionCache.exit();
+         DetailedDetectionStateIndex.exit();
+         TreePlacerTelemetry.endDetection();
+         HugeTreeDetectionSingleFlight.exit();
+         HugeTreeDetectionPreparationCache.exitWorld();
+      }
    }
 
    @Redirect(

@@ -101,6 +101,7 @@ final class ChunkyMenuArt {
         String phase = switch (task.state()) {
             case CHECKING -> "正在预检";
             case DONE -> "预生成完成";
+            case RUNNING -> AdaptiveChunkController.waitingForHeap() ? "等待内存回收" : "正在预生成";
             default -> "正在预生成";
         };
         int x = box.panel() + 8, right = box.right() - 8;

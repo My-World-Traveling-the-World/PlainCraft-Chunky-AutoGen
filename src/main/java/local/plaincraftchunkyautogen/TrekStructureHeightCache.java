@@ -1,6 +1,7 @@
 package local.plaincraftchunkyautogen;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
@@ -21,9 +22,8 @@ public final class TrekStructureHeightCache {
    private static final int OAK = 2;
    private static final int DEFAULT = 3;
    private static final int VARIANT_COUNT = 4;
-   private static final int SEGMENT_COUNT = 16;
-   private static final int SEGMENT_MASK = 15;
-   private static final int MAX_ENTRIES_PER_SEGMENT = 4096;
+   private static final int MAX_CONTEXTS = 64;
+   private static final int MAX_ENTRIES_PER_CONTEXT = 128;
    private static final long SINGLE_FLIGHT_WAIT_NANOS = 25000000L;
    private static final long SINGLE_FLIGHT_PARK_NANOS = 100000L;
    private static final String[] VARIANT_NAMES = new String[]{"dripstone", "lush", "oak", "default"};
@@ -49,11 +49,15 @@ public final class TrekStructureHeightCache {
    private TrekStructureHeightCache() {
    }
 
-   public static void resetTelemetry() {
+   static void clearCaches() {
       EPOCH.incrementAndGet();
       synchronized (CONTEXT_LOCK) {
          CONTEXTS.clear();
       }
+   }
+
+   public static void resetTelemetry() {
+      clearCaches();
 
       SCOPES.reset();
       LOOKUPS.reset();
@@ -106,11 +110,7 @@ public final class TrekStructureHeightCache {
          return false;
       } else {
          LOOKUPS.increment();
-         if (var6.cached
-            && var6.generator == var0
-            && var6.world == var4
-            && var6.noiseConfig == var5
-            && var6.heightmap == var3
+         if (var6.cached && var6.context.matches(var0, var4, var5, var3)
             && var6.x == var1
             && var6.z == var2) {
             var6.pending = false;
@@ -122,22 +122,22 @@ public final class TrekStructureHeightCache {
             long var8 = coordinateKey(var1, var2);
             TrekStructureHeightCache.Entry var10 = var7.getOrCreate(var8, Thread.currentThread());
             if (var10.ready) {
-               acceptSharedHit(var6, var0, var1, var2, var3, var4, var5, var7, var8, var10);
+               acceptSharedHit(var6, var1, var2, var7, var10);
                return true;
             } else {
-               if (var10.owner != Thread.currentThread()) {
+               if (var10.owner != Thread.currentThread().threadId()) {
                   WAIT_ATTEMPTS.increment();
                   long var11 = System.nanoTime();
                   boolean var13 = await(var10, 25000000L);
                   WAIT_NANOS.add(System.nanoTime() - var11);
                   if (var13) {
                      WAIT_HITS.increment();
-                     acceptSharedHit(var6, var0, var1, var2, var3, var4, var5, var7, var8, var10);
+                     acceptSharedHit(var6, var1, var2, var7, var10);
                      return true;
                   }
                }
 
-               bind(var6, var0, var1, var2, var3, var4, var5, var7, var8);
+               bind(var6, var1, var2, var7);
                var6.cached = false;
                var6.pending = true;
                var6.pendingEntry = var10;
@@ -156,11 +156,7 @@ public final class TrekStructureHeightCache {
 
    public static void store(ChunkGenerator var0, int var1, int var2, Types var3, LevelHeightAccessor var4, RandomState var5, int var6) {
       TrekStructureHeightCache.State var7 = state();
-      if (var7.pending
-         && var7.generator == var0
-         && var7.world == var4
-         && var7.noiseConfig == var5
-         && var7.heightmap == var3
+      if (var7.pending && var7.context.matches(var0, var4, var5, var3)
          && var7.x == var1
          && var7.z == var2) {
          var7.value = var6;
@@ -227,6 +223,7 @@ public final class TrekStructureHeightCache {
                }
             }
 
+            if (CONTEXTS.size() == MAX_CONTEXTS) CACHE_EVICTIONS.add(CONTEXTS.removeFirst().size());
             TrekStructureHeightCache.ContextCache var11 = new TrekStructureHeightCache.ContextCache(var1, var2, var3, var4);
             CONTEXTS.add(var11);
             var0.context = var11;
@@ -235,45 +232,19 @@ public final class TrekStructureHeightCache {
       }
    }
 
-   private static void acceptSharedHit(
-      TrekStructureHeightCache.State var0,
-      ChunkGenerator var1,
-      int var2,
-      int var3,
-      Types var4,
-      LevelHeightAccessor var5,
-      RandomState var6,
-      TrekStructureHeightCache.ContextCache var7,
-      long var8,
-      TrekStructureHeightCache.Entry var10
-   ) {
-      bind(var0, var1, var2, var3, var4, var5, var6, var7, var8);
-      var0.value = var10.value;
-      var0.cached = true;
-      var0.pending = false;
-      var0.pendingEntry = null;
-      recordHit(var0.variant, SHARED_HITS);
+   private static void acceptSharedHit(State state, int x, int z, ContextCache context, Entry entry) {
+      bind(state, x, z, context);
+      state.value = entry.value;
+      state.cached = true;
+      state.pending = false;
+      state.pendingEntry = null;
+      recordHit(state.variant, SHARED_HITS);
    }
 
-   private static void bind(
-      TrekStructureHeightCache.State var0,
-      ChunkGenerator var1,
-      int var2,
-      int var3,
-      Types var4,
-      LevelHeightAccessor var5,
-      RandomState var6,
-      TrekStructureHeightCache.ContextCache var7,
-      long var8
-   ) {
-      var0.generator = var1;
-      var0.world = var5;
-      var0.noiseConfig = var6;
-      var0.heightmap = var4;
-      var0.context = var7;
-      var0.coordinate = var8;
-      var0.x = var2;
-      var0.z = var3;
+   private static void bind(State state, int x, int z, ContextCache context) {
+      state.context = context;
+      state.x = x;
+      state.z = z;
    }
 
    private static void recordHit(int var0, LongAdder var1) {
@@ -301,7 +272,7 @@ public final class TrekStructureHeightCache {
       return (long)var0 << 32 ^ (long)var1 & 4294967295L;
    }
 
-   private static int cachedEntries() {
+   static int cachedEntries() {
       synchronized (CONTEXT_LOCK) {
          int var1 = 0;
 
@@ -372,51 +343,49 @@ public final class TrekStructureHeightCache {
    }
 
    private static final class ContextCache {
-      private final ChunkGenerator generator;
-      private final LevelHeightAccessor world;
-      private final RandomState noiseConfig;
+      // In structure generation the accessor is normally the ProtoChunk itself.
+      // The worker-local last-hit slot and the shared table must both be non-owning.
+      private final WeakReference<ChunkGenerator> generator;
+      private final WeakReference<LevelHeightAccessor> world;
+      private final WeakReference<RandomState> noiseConfig;
       private final Types heightmap;
-      private final TrekStructureHeightCache.Segment[] segments = new TrekStructureHeightCache.Segment[16];
+      private final Long2ObjectOpenHashMap<Entry> entries = new Long2ObjectOpenHashMap<>(4);
 
       private ContextCache(ChunkGenerator var1, LevelHeightAccessor var2, RandomState var3, Types var4) {
-         this.generator = var1;
-         this.world = var2;
-         this.noiseConfig = var3;
+         this.generator = new WeakReference<>(var1);
+         this.world = new WeakReference<>(var2);
+         this.noiseConfig = new WeakReference<>(var3);
          this.heightmap = var4;
-
-         for (int var5 = 0; var5 < this.segments.length; var5++) {
-            this.segments[var5] = new TrekStructureHeightCache.Segment();
-         }
       }
 
       private boolean matches(ChunkGenerator var1, LevelHeightAccessor var2, RandomState var3, Types var4) {
-         return this.generator == var1 && this.world == var2 && this.noiseConfig == var3 && this.heightmap == var4;
+         return generator.refersTo(var1) && world.refersTo(var2) && noiseConfig.refersTo(var3) && heightmap == var4;
       }
 
-      private TrekStructureHeightCache.Entry getOrCreate(long var1, Thread var3) {
-         int var4 = Long.hashCode(var1);
-         var4 ^= var4 >>> 16;
-         return this.segments[var4 & 15].getOrCreate(var1, var3);
-      }
-
-      private int size() {
-         int var1 = 0;
-
-         for (TrekStructureHeightCache.Segment var5 : this.segments) {
-            var1 += var5.size();
+      private synchronized Entry getOrCreate(long coordinate, Thread thread) {
+         Entry hit = entries.get(coordinate);
+         if (hit != null) return hit;
+         if (entries.size() >= MAX_ENTRIES_PER_CONTEXT) {
+            CACHE_EVICTIONS.add(entries.size());
+            entries.clear();
          }
+         Entry created = new Entry(thread);
+         entries.put(coordinate, created);
+         return created;
+      }
 
-         return var1;
+      private synchronized int size() {
+         return entries.size();
       }
    }
 
    private static final class Entry {
-      private final Thread owner;
+      private final long owner;
       private volatile int value;
       private volatile boolean ready;
 
       private Entry(Thread var1) {
-         this.owner = var1;
+         this.owner = var1.threadId();
       }
 
       private void complete(int var1) {
@@ -425,41 +394,12 @@ public final class TrekStructureHeightCache {
       }
    }
 
-   private static final class Segment {
-      private final Long2ObjectOpenHashMap<TrekStructureHeightCache.Entry> entries = new Long2ObjectOpenHashMap<>();
-
-      private synchronized TrekStructureHeightCache.Entry getOrCreate(long var1, Thread var3) {
-         TrekStructureHeightCache.Entry var4 = this.entries.get(var1);
-         if (var4 != null) {
-            return var4;
-         } else {
-            if (this.entries.size() >= 4096) {
-               TrekStructureHeightCache.CACHE_EVICTIONS.add((long)this.entries.size());
-               this.entries.clear();
-            }
-
-            var4 = new TrekStructureHeightCache.Entry(var3);
-            this.entries.put(var1, var4);
-            return var4;
-         }
-      }
-
-      private synchronized int size() {
-         return this.entries.size();
-      }
-   }
-
    private static final class State {
       private long epoch = Long.MIN_VALUE;
       private int scopeDepth;
       private int variant = -1;
-      private ChunkGenerator generator;
-      private LevelHeightAccessor world;
-      private RandomState noiseConfig;
-      private Types heightmap;
       private TrekStructureHeightCache.ContextCache context;
       private TrekStructureHeightCache.Entry pendingEntry;
-      private long coordinate;
       private int x;
       private int z;
       private int value;
@@ -471,10 +411,6 @@ public final class TrekStructureHeightCache {
          this.epoch = var1;
          this.scopeDepth = 0;
          this.variant = -1;
-         this.generator = null;
-         this.world = null;
-         this.noiseConfig = null;
-         this.heightmap = null;
          this.context = null;
          this.pendingEntry = null;
          this.cached = false;

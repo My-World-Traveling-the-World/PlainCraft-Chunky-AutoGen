@@ -61,6 +61,7 @@ public final class ManualCommandCheck {
         if (LandmarkLineCommand.publishedBounds(null, null) != null) throw new AssertionError("缺少模组时虚构了坐标");
         System.out.println("PASS Chunky manual commands, permission levels 0..4, published landmark bounds");
         checkMenu(dispatcher);
+        CacheRetentionCheck.main(args);
     }
 
     private static void checkMenu(CommandDispatcher<CommandSourceStack> dispatcher) {

@@ -22,6 +22,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.function.LongSupplier;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.Event;
@@ -68,7 +69,12 @@ public final class PlainCraftChunkyAutoGen implements ModInitializer {
       this.config = PlainCraftChunkyAutoGen.Config.load();
       this.nextRunTick = secondsToTicks((long)this.config.startupDelaySeconds);
       ServerLifecycleEvents.SERVER_STARTING.register(server -> AdaptiveChunkController.worldStarting(true));
-      ServerLifecycleEvents.SERVER_STOPPED.register(server -> AdaptiveChunkController.worldStarting(false));
+      net.fabricmc.loader.api.FabricLoader.getInstance().getObjectShare()
+            .put("plaincraft-chunky-autogen:heap_bytes_v1", (LongSupplier) TaskMemoryCleanup::estimatedCacheBytes);
+      ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+         AdaptiveChunkController.worldStarting(false);
+         TaskMemoryCleanup.releaseWorld();
+      });
       ServerLifecycleEvents.SERVER_STARTED.register((ServerStarted)var1 -> {
          AdaptiveChunkController.worldStarting(false);
          ChunkyRoadAwareCoordinator.onServerStarted(var1);

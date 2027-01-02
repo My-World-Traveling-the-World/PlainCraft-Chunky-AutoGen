@@ -1,5 +1,7 @@
 package local.plaincraftchunkyautogen.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import local.plaincraftchunkyautogen.TrekStructureHeightCache;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.SectionPos;
@@ -19,42 +21,18 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin({ChunkGenerator.class})
 public abstract class TrekStructureHeightCacheMixin {
-   @Inject(
-      method = {"method_41044"},
-      at = {@At("HEAD")}
-   )
-   private void plaincraft$beginTrekStructureHeightScope(
-      StructureSelectionEntry var1,
-      StructureManager var2,
-      RegistryAccess var3,
-      RandomState var4,
-      StructureTemplateManager var5,
-      long var6,
-      ChunkAccess var8,
-      ChunkPos var9,
-      SectionPos var10,
-      CallbackInfoReturnable<Boolean> var11
+   @WrapMethod(method = "method_41044", remap = false)
+   private boolean plaincraft$trekStructureHeightScope(
+      StructureSelectionEntry entry, StructureManager structures, RegistryAccess registry, RandomState noise,
+      StructureTemplateManager templates, long seed, ChunkAccess chunk, ChunkPos pos, SectionPos section,
+      Operation<Boolean> original
    ) {
-      TrekStructureHeightCache.begin(var1.structure());
-   }
-
-   @Inject(
-      method = {"method_41044"},
-      at = {@At("RETURN")}
-   )
-   private void plaincraft$endTrekStructureHeightScope(
-      StructureSelectionEntry var1,
-      StructureManager var2,
-      RegistryAccess var3,
-      RandomState var4,
-      StructureTemplateManager var5,
-      long var6,
-      ChunkAccess var8,
-      ChunkPos var9,
-      SectionPos var10,
-      CallbackInfoReturnable<Boolean> var11
-   ) {
-      TrekStructureHeightCache.end();
+      TrekStructureHeightCache.begin(entry.structure());
+      try {
+         return original.call(entry, structures, registry, noise, templates, seed, chunk, pos, section);
+      } finally {
+         TrekStructureHeightCache.end();
+      }
    }
 
    @Inject(

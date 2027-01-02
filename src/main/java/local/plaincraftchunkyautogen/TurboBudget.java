@@ -12,8 +12,11 @@ final class TurboBudget {
     private static final int FULL = 8;
     private static final List<GarbageCollectorMXBean> COLLECTORS = ManagementFactory.getGarbageCollectorMXBeans();
     private final boolean smallHeap;
+    private final int resumePercent;
     private volatile int shares = FULL;
     private volatile boolean generationHeadroom;
+    private volatile boolean probeAllowed;
+    private volatile boolean trimmed;
     private volatile long nextSample;
     private volatile long nextProbe;
     private long nextIncrease;
@@ -27,6 +30,7 @@ final class TurboBudget {
 
     TurboBudget(long maxBytes) {
         smallHeap = maxBytes <= (8L << 30);
+        resumePercent = smallHeap ? 89 : 92;
     }
 
     boolean needsSample(long now) {
@@ -58,6 +62,8 @@ final class TurboBudget {
         // Spend the extra CPU slots only with a measured post-GC reserve.
         generationHeadroom = generation && pressure < 3 && retained >= 0
                 && retained <= (generationHeadroom ? 82 : 81);
+        // 只有用量已离开临界区、上次回收确实留出了余量，才在回差区试投。
+        probeAllowed = !emergency(heap) && retained >= 0 && retained < resumePercent;
         adjust(now, heap, pressure);
         nextSample = now + SAMPLE_INTERVAL;
     }
@@ -113,10 +119,13 @@ final class TurboBudget {
         } else {
             highSince = 0;
         }
-        if (emergency(heap) || previous == 0 && heap >= (smallHeap ? 0.89 : 0.92)) target = 0;
+        if (emergency(heap) || previous == 0 && heap >= resumePercent / 100.0) target = 0;
 
         if (target < previous) {
-            if (target == 0) nextProbe = now + 2 * SECOND;
+            if (target == 0) {
+                nextProbe = now + 2 * SECOND;
+                trimmed = false;
+            }
             shares = target;
             decreases++;
             nextIncrease = now + SECOND;
@@ -135,6 +144,8 @@ final class TurboBudget {
 
     int chunkLimit(int minimum, int maximum) {
         int current = shares;
+        // 新提交可以为零，已在途的区块仍需一个 OpenCL 名额才能完成。
+        if (current == 0 && !probeAllowed) return 0;
         if (generationHeadroom && current >= 4) current = Math.min(FULL, current + 2);
         return limit(minimum, maximum, current);
     }
@@ -144,8 +155,25 @@ final class TurboBudget {
         return Math.max(minimum, (maximum * current + FULL - 1) / FULL);
     }
 
+    boolean windowClosed() {
+        return shares == 0;
+    }
+
     boolean suspended(long now) {
-        return shares == 0 && now - nextProbe < 0;
+        return windowClosed() && (!probeAllowed || now - nextProbe < 0);
+    }
+
+    // Only display a pause after the pipeline has drained. A single G1 peak
+    // should not make the progress indicator flicker.
+    boolean waitingForHeap() {
+        return trimmed && windowClosed() && !probeAllowed;
+    }
+
+    // 多个维度共用同一轮暂停。只在锁内领取一次清理机会，清理本身在锁外执行。
+    synchronized boolean claimColdCacheTrim(long now) {
+        if (!windowClosed() || probeAllowed || trimmed || now - nextProbe < 0) return false;
+        trimmed = true;
+        return true;
     }
 
     // Recheck a concurrent pressure transition under the same lock as sample().
@@ -158,8 +186,9 @@ final class TurboBudget {
     }
 
     void log() {
-        DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Turbo window=%d/%d, decreases=%d, increases=%d, chunkLimit=%d, afterGcPercent=%d",
+        DiagnosticLog.infof("[PlainCraft Chunky AutoGen] Turbo window=%d/%d, decreases=%d, increases=%d, chunkLimit=%d, afterGcPercent=%d, admissions=%s",
                 shares, FULL, decreases, increases, AdaptiveChunkController.currentTurboChunkLimit(),
-                Integer.getInteger("plaincraft.autotune.afterGcPercent", -1));
+                Integer.getInteger("plaincraft.autotune.afterGcPercent", -1),
+                !windowClosed() ? "active" : probeAllowed ? "probe" : "waiting-for-heap");
     }
 }

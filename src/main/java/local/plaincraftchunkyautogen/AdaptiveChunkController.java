@@ -132,6 +132,10 @@ public final class AdaptiveChunkController {
       return activeTasks > 0;
    }
 
+   static boolean waitingForHeap() {
+      return hasActiveTasks() && waits.turbo.waitingForHeap();
+   }
+
    static void worldStarting(boolean active) {
       worldStarting = active;
    }
@@ -475,6 +479,7 @@ public final class AdaptiveChunkController {
 
       if (activeTasks == 1) {
          waits = new AdmissionWaits();
+         TaskMemoryTelemetry.onTaskStart();
          VoxyChunkyBackpressure.resetSamples();
          long var2 = System.nanoTime();
          boolean var4 = turboModeActive();
@@ -556,6 +561,7 @@ public final class AdaptiveChunkController {
    }
 
    public static synchronized void onTaskEnd(Object var0) {
+      if (activeTasks == 0) return;
       String var1 = BenchmarkMetadata.dimensionOf(var0);
       if (var1 != null) {
          ACTIVE_TASK_DIMENSIONS.computeIfPresent(var1, (var0x, var1x) -> (AtomicInteger)(var1x.decrementAndGet() <= 0 ? null : var1x));
@@ -563,11 +569,7 @@ public final class AdaptiveChunkController {
             .println("[PlainCraft Chunky AutoGen] Chunky task dimension released: " + var1 + ", activeDimensions=" + ACTIVE_TASK_DIMENSIONS.keySet() + ".");
       }
 
-      if (activeTasks > 0) {
-         activeTasks--;
-      }
-
-      if (activeTasks == 0) {
+      if (--activeTasks == 0) {
          waits.log("end");
          if (SETTINGS.turboModeEnabled) waits.turbo.log();
          VoxyChunkyBackpressure.logDeliveries();
@@ -614,6 +616,8 @@ public final class AdaptiveChunkController {
          activeTaskCoordinated = false;
          coordinatedContinuationAllowed = false;
          ACTIVE_TASK_DIMENSIONS.clear();
+         TaskMemoryCleanup.releaseAfterTask();
+         TaskMemoryTelemetry.onTaskEnd();
          if (SETTINGS.turboModeEnabled) {
             System.out.println("[PlainCraft Chunky AutoGen] Pregeneration turbo ended; normal rendering and frame protection restored.");
          }
@@ -677,13 +681,20 @@ public final class AdaptiveChunkController {
          long slotsVersion = taskWaits.slots.version();
          TaskMemoryTelemetry.maybeSamplePeriodic();
          boolean turbo = turboModeActive();
+         boolean guardianPaused = !turbo && ChunkyPressureGuardian.shouldSuspendAdmissions();
          long now = System.nanoTime();
-         if (turbo) {
-            sampleTurboBudget(taskWaits, now);
-            if (taskWaits.turbo.suspended(now)) {
-               parkForPermit(taskWaits, AdmissionWaits.Reason.PRESSURE, slotsVersion);
-               continue;
+         // 普通模式的超时放行也必须遵守堆上限。只暂停生产者，保留已提交任务的排空路径。
+         sampleTurboBudget(taskWaits, now);
+         if (taskWaits.turbo.suspended(now)) {
+            if (taskWaits.inFlight.get() == 0 && taskWaits.turbo.claimColdCacheTrim(now)) {
+               VoxySaveBatchScheduler.requestEmergencyDrain();
+               VoxyIngestBatchScheduler.requestEmergencyDrain();
+               TaskMemoryCleanup.releaseColdCaches();
             }
+            parkForPermit(taskWaits, AdmissionWaits.Reason.PRESSURE, slotsVersion);
+            continue;
+         }
+         if (turbo) {
             int limit = currentTurboChunkLimit();
             if (taskWaits.inFlight.get() >= limit) {
                parkForPermit(taskWaits, fullWindowReason(limit), slotsVersion);
@@ -695,7 +706,7 @@ public final class AdaptiveChunkController {
          int ingestBacklog = VoxyChunkyBackpressure.currentBacklog();
          boolean protectPlayer = playerProtectionApplies();
          boolean interacting = protectPlayer && PlayerChunkPriorityGuard.isInteractionActive();
-         if (interacting || !turbo && ChunkyPressureGuardian.shouldSuspendAdmissions()) {
+         if (interacting || guardianPaused) {
             if (Thread.interrupted()) {
                throw new InterruptedException();
             }
@@ -767,7 +778,7 @@ public final class AdaptiveChunkController {
 
    private static boolean tryReserve(AdmissionWaits task, int inFlight, boolean turbo, long now) {
       if (task != waits || activeTasks <= 0) return false;
-      if (!turbo) return task.inFlight.compareAndSet(inFlight, inFlight + 1);
+      if (!turbo && !task.turbo.windowClosed()) return task.inFlight.compareAndSet(inFlight, inFlight + 1);
       return task.turbo.tryAcquire(task.inFlight, inFlight, SETTINGS.minimumWorkingCount, SETTINGS.maximumWorkingCount, now);
    }
 

@@ -40,11 +40,11 @@ public final class TreePlacementIdempotency {
       }
    }
 
-   public static void complete() {
-      TreePlacementIdempotency.Pending var0 = CURRENT.get();
+   public static void finish(boolean placed) {
+      Pending pending = CURRENT.get();
       CURRENT.remove();
-      if (var0 != null) {
-         COMPLETED.computeIfAbsent(var0.tree, var0x -> new TreePlacementIdempotency.ChunkBitmap()).set(var0.chunkX, var0.chunkZ);
+      if (placed && pending != null) {
+         COMPLETED.computeIfAbsent(pending.tree, ignored -> new ChunkBitmap()).set(pending.chunkX, pending.chunkZ);
          COMMITS.incrementAndGet();
       }
    }

@@ -7,6 +7,7 @@ import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
@@ -38,7 +39,7 @@ public final class ChunkyGeneratedIndex {
    private static volatile Path indexFile;
    private static volatile long worldSeed;
    private static volatile boolean fastPathSeen;
-   private static volatile Object pendingWorld;
+   private static volatile WeakReference<Object> pendingWorld;
    private static final AtomicLong CONFIRMED_COUNT = new AtomicLong();
    private static volatile boolean confirmUnboundNoted;
    private static final long PENDING_STAMP = 0L;
@@ -98,7 +99,7 @@ public final class ChunkyGeneratedIndex {
    }
 
    public static void bindWorldFromChunkyWorld(Object var0) {
-      if (regionRoot == null && var0 != null) {
+      if (regionRoot == null && var0 != null && active()) {
          synchronized (ChunkyGeneratedIndex.class) {
             if (regionRoot == null) {
                try {
@@ -140,6 +141,7 @@ public final class ChunkyGeneratedIndex {
                   indexFile = var2.resolve("data").resolve("plaincraft-chunky-autogen").resolve("generated-chunks.bin");
                   worldSeed = readSeedFromLevelDat(var2);
                   loadFromDisk();
+                  pendingWorld = null;
                   System.out
                      .println(
                         "[PlainCraft Chunky AutoGen] Generated-chunk index bound to "
@@ -279,13 +281,25 @@ public final class ChunkyGeneratedIndex {
    }
 
    public static void rememberChunkyWorld(Object var0) {
-      if (var0 != null) {
-         pendingWorld = var0;
+      if (var0 != null && regionRoot == null && active()) {
+         pendingWorld = new WeakReference<>(var0);
       }
    }
 
    public static boolean isBound() {
       return regionRoot != null;
+   }
+
+   static synchronized void releaseWorld() {
+      pendingWorld = null;
+      regionRoot = null;
+      indexFile = null;
+      worldSeed = 0L;
+      CONFIRMED.clear();
+      REGION_STAMPS.clear();
+      CONFIRMED_COUNT.set(0);
+      confirmUnboundNoted = false;
+      fastPathSeen = false;
    }
 
    public static void noteServedFromDiskIndex() {
@@ -311,10 +325,8 @@ public final class ChunkyGeneratedIndex {
    }
 
    private static void bindPendingWorld() {
-      Object var0 = pendingWorld;
-      if (var0 != null) {
-         bindWorldFromChunkyWorld(var0);
-      }
+      WeakReference<Object> pending = pendingWorld;
+      if (pending != null) bindWorldFromChunkyWorld(pending.get());
    }
 
    private static long parseSeed(Path var0) {
@@ -460,7 +472,7 @@ public final class ChunkyGeneratedIndex {
 
    public static synchronized void saveToDisk() {
       Path var0 = indexFile;
-      if (var0 != null && !CONFIRMED.isEmpty() && !REGION_STAMPS.isEmpty()) {
+      if (var0 != null && active() && !CONFIRMED.isEmpty() && !REGION_STAMPS.isEmpty()) {
          try {
             Files.createDirectories(var0.getParent());
             LinkedHashMap var1 = new LinkedHashMap<>(REGION_STAMPS);
@@ -568,7 +580,7 @@ public final class ChunkyGeneratedIndex {
    private static void invalidateRegion(int var0, int var1) {
       int var2 = var0 >> 5;
       int var3 = var1 >> 5;
-      REGION_STAMPS.remove(regionKey(var2, var3));
+      REGION_STAMPS.remove(regionKey(var0, var1));
 
       for (int var4 = 0; var4 < 32; var4++) {
          for (int var5 = 0; var5 < 32; var5++) {

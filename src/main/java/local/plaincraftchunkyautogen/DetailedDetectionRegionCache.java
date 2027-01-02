@@ -12,7 +12,6 @@ import java.util.Set;
 import java.util.Map.Entry;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.ChunkAccess;
@@ -23,9 +22,11 @@ public final class DetailedDetectionRegionCache {
    private static final String OCEAN_FLOOR = "OCEAN_FLOOR_WG";
    private static final String WORLD_SURFACE = "WORLD_SURFACE_WG";
    private static final Object FALLBACK_LOCK = new Object();
-   private static final ConcurrentHashMap<DetailedDetectionRegionCache.RegionKey, DetailedDetectionRegionCache.RegionCache> REGIONS = new ConcurrentHashMap<>();
+   private static final int MAX_REGIONS = 32;
+   private static volatile ConcurrentHashMap<RegionKey, RegionCache> regions = new ConcurrentHashMap<>();
    private static final ThreadLocal<DetailedDetectionRegionCache.Context> CURRENT = new ThreadLocal<>();
-   private static final AtomicInteger ACTIVE = new AtomicInteger();
+   private static int active;
+   private static boolean trimPending;
    private static final AtomicLong HEIGHT_HITS = new AtomicLong();
    private static final AtomicLong HEIGHT_MISSES = new AtomicLong();
    private static final AtomicLong STATUS_HITS = new AtomicLong();
@@ -44,29 +45,30 @@ public final class DetailedDetectionRegionCache {
    private DetailedDetectionRegionCache() {
    }
 
-   public static void enter(Object var0, String var1, int var2, int var3, int var4, int var5, int var6, int var7) {
-      if (CURRENT.get() != null) {
-         CURRENT.remove();
-         ACTIVE.decrementAndGet();
+   public static void enter(Object world, String dimension, int regionX, int regionZ,
+                            int fromChunkX, int fromChunkZ, int toChunkX, int toChunkZ) {
+      synchronized (DetailedDetectionRegionCache.class) {
+         if (CURRENT.get() == null) active++;
       }
 
-      DetailedDetectionRegionCache.RegionCache var8 = region(var0, var1, var2, var3);
-      CURRENT.set(new DetailedDetectionRegionCache.Context(var0, var1, var8, ConcurrentHashMap.newKeySet()));
+      RegionCache lockCache = region(world, dimension, regionX, regionZ);
+      CURRENT.set(new Context(world, dimension, lockCache, ConcurrentHashMap.newKeySet()));
 
-      for (int var9 = var4 >> 5; var9 <= var5 >> 5; var9++) {
-         for (int var10 = var6 >> 5; var10 <= var7 >> 5; var10++) {
-            region(var0, var1, var9, var10);
+      // THT passes two (x, z) corners. A tree far from the diagonal still covers only its own footprint.
+      for (int x = fromChunkX >> 5; x <= toChunkX >> 5; x++) {
+         for (int z = fromChunkZ >> 5; z <= toChunkZ >> 5; z++) {
+            region(world, dimension, x, z);
             PREPARED_REGIONS.incrementAndGet();
          }
       }
-
-      ACTIVE.incrementAndGet();
    }
 
    public static void exit() {
       if (CURRENT.get() != null) {
          CURRENT.remove();
-         ACTIVE.decrementAndGet();
+         synchronized (DetailedDetectionRegionCache.class) {
+            if (--active == 0 && (trimPending || regions.size() > MAX_REGIONS)) clearCaches();
+         }
       }
    }
 
@@ -185,10 +187,10 @@ public final class DetailedDetectionRegionCache {
       PREPARED_REGIONS.set(0L);
    }
 
-   public static void clearCaches() {
-      if (ACTIVE.get() == 0) {
-         REGIONS.clear();
-      }
+   public static synchronized void clearCaches() {
+      // The cache also owns the region locks. A running detection must keep the same lock until exit.
+      trimPending = active > 0;
+      if (!trimPending) regions = new ConcurrentHashMap<>();
    }
 
    public static long heightHits() {
@@ -222,7 +224,7 @@ public final class DetailedDetectionRegionCache {
    public static long heightTiles() {
       long var0 = 0L;
 
-      for (DetailedDetectionRegionCache.RegionCache var3 : REGIONS.values()) {
+      for (DetailedDetectionRegionCache.RegionCache var3 : regions.values()) {
          var0 += (long)var3.heightTileCount();
       }
 
@@ -250,7 +252,7 @@ public final class DetailedDetectionRegionCache {
    }
 
    public static int regionCount() {
-      return REGIONS.size();
+      return regions.size();
    }
 
    private static int invokeHeight(Object var0, Object var1, Object var2, int var3, int var4, String var5, String var6) {
@@ -379,7 +381,7 @@ public final class DetailedDetectionRegionCache {
    }
 
    private static DetailedDetectionRegionCache.RegionCache region(Object var0, String var1, int var2, int var3) {
-      return REGIONS.computeIfAbsent(
+      return regions.computeIfAbsent(
          new DetailedDetectionRegionCache.RegionKey(var0, var1, var2, var3), var0x -> new DetailedDetectionRegionCache.RegionCache()
       );
    }

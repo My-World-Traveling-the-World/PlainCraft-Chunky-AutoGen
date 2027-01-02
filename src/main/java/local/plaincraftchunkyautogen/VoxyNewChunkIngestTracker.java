@@ -51,6 +51,15 @@ public final class VoxyNewChunkIngestTracker {
       CURRENT_NEW_CHUNK.remove();
    }
 
+   public static void finishChunk(int chunkX, int chunkZ) {
+      // Ingest normally consumes the marker first. Disabled/failed ingest can leave it behind.
+      if (!NEW_CHUNKS.isEmpty()) NEW_CHUNKS.remove(pack(chunkX, chunkZ));
+   }
+
+   static int pendingMarkers() {
+      return NEW_CHUNKS.size();
+   }
+
    public static void resetTelemetry() {
       NEW_CHUNKS.clear();
       CURRENT_NEW_CHUNK.remove();

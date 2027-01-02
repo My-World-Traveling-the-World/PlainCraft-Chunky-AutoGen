@@ -44,7 +44,12 @@ public final class HugeTreeDetectionSingleFlight {
       CURRENT_OWNER.remove();
       if (var0 != null) {
          var0.future.complete(null);
+         FLIGHTS.remove(var0.key, var0.future);
       }
+   }
+
+   static int inFlight() {
+      return FLIGHTS.size();
    }
 
    public static void reset() {

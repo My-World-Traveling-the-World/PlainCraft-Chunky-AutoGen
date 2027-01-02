@@ -192,6 +192,7 @@ public abstract class GenerationTaskMixin {
             finish.accept(result, failure);
          } finally {
             try {
+               VoxyNewChunkIngestTracker.finishChunk(chunk.x(), chunk.z());
                complete.accept(chunk);
             } finally {
                ChunkyTaskDrain.onChunkCallbackFinished(this);
