@@ -75,6 +75,7 @@ public final class ChunkListRestoreCheck {
             checkChangedDuringPreflight(directory, server);
             checkLegacyAndCrossSave(directory, server);
             checkDuplicateInput(server);
+            for (var type : ChunkListType.values()) checkSlowPreflight(server, type);
         } finally {
             onServerStopping(server);
             chunky.disable();
@@ -199,6 +200,46 @@ public final class ChunkListRestoreCheck {
         System.out.println("PASS duplicate new selection refused before writing");
     }
 
+    private static void checkSlowPreflight(MinecraftServer server, ChunkListType type) throws Exception {
+        var river = new CompletableFuture<Void>();
+        var village = new CompletableFuture<Void>();
+        RoadWeaverApi.provider = new CorridorPlanning() {
+            public CompletableFuture<Void> prewarmCorridor(ServerLevel level, long[] area, BooleanSupplier current) {
+                var progress = (java.util.function.IntConsumer) current;
+                progress.accept(61);
+                progress.accept(54);
+                return river;
+            }
+            public CompletableFuture<Void> connectCorridorVillages(ServerLevel level, long[] area, boolean wall,
+                    BooleanSupplier current) {
+                check(wall == (type == ChunkListType.WALL), "选区类型错误");
+                ((java.util.function.IntConsumer) current).accept(13);
+                return village;
+            }
+        };
+        state = ReadinessState.BLOCKED;
+        int before = server.level.requests;
+        queueList(server, server.level, type, CHUNKS);
+        onServerTick(server);
+        var task = menuTask(server);
+        check(task.state() == MenuTask.State.RIVERS && task.percent() == 61 && task.active()
+                && server.level.requests == before, "慢河网时提前申请道路或进度倒退");
+        river.complete(null);
+        onServerTick(server);
+        check(menuTask(server).state() == MenuTask.State.CHECKING && server.level.requests == before + 2,
+                "河网完成后未检查道路");
+        state = ReadinessState.READY;
+        onServerTick(server);
+        check(menuTask(server).state() == MenuTask.State.VILLAGES && menuTask(server).percent() == 13,
+                "村庄补接进度未独立计算");
+        cancelFromMenu(server, task.id());
+        village.complete(null);
+        onServerTick(server);
+        check(!hasPendingQueue(server) && !exclusive && menuTask(server).state() == MenuTask.State.STOPPED,
+                "取消后重新派发");
+        System.out.println("PASS " + type + " river progress -> road -> villages -> cancel");
+    }
+
     private static void restart(MinecraftServer server) throws Exception {
         onServerStopping(server);
         onServerStarted(server);
@@ -208,7 +249,7 @@ public final class ChunkListRestoreCheck {
     private static void awaitRestore(MinecraftServer server) throws Exception {
         for (int i = 0; i < 1000; i++) {
             onServerTick(server);
-            if (menuTask(server).state() != MenuTask.State.CHECKING) return;
+            if (!menuTask(server).checking()) return;
             Thread.sleep(1);
         }
         throw new AssertionError("恢复未结束");

@@ -97,9 +97,8 @@ final class ChunkyMenuArt {
     }
 
     void progress(GuiGraphics g, MenuTask task) {
-        boolean checking = task.state() == MenuTask.State.CHECKING;
         String phase = switch (task.state()) {
-            case CHECKING -> "正在预检";
+            case READING, RIVERS, VILLAGES, CHECKING -> task.preflightLabel();
             case DONE -> "预生成完成";
             case RUNNING -> AdaptiveChunkController.waitingForHeap() ? "等待内存回收" : "正在预生成";
             default -> "正在预生成";
@@ -117,11 +116,20 @@ final class ChunkyMenuArt {
             g.fillGradient(x + 2, bar + 2, filled, bar + 5, GOLD, 0xffbc803e);
             for (int k = x + 11; k < filled; k += 10) g.fill(k, bar + 2, k + 1, bar + 5, 0x66434333);
         }
+        if (task.state().timed()) {
+            row(g, 1, "当前操作", switch (task.state()) {
+                case RIVERS -> "计算河流板块";
+                case VILLAGES -> "复核村路连接";
+                default -> "核对区块清单";
+            }, WHITE);
+            row(g, 2, "阶段用时", task.elapsedSeconds() + " 秒", WHITE);
+            return;
+        }
         String count = format(task.done()) + " / " + (task.total() > 0 ? format(task.total()) : "…");
-        g.drawString(font, checking ? "已就绪区域" : "已检查区块", x, box.rowCenter(1) - 3, MUTED);
+        g.drawString(font, task.checking() ? "已就绪区域" : "已检查区块", x, box.rowCenter(1) - 3, MUTED);
         String fitted = fit(count, right - x - font.width("已检查区块") - 4);
         g.drawString(font, fitted, right - font.width(fitted), box.rowCenter(1) - 3, WHITE);
-        if (checking) row(g, 2, "当前操作", "等待区域规划就绪", WHITE);
+        if (task.checking()) row(g, 2, "当前操作", "等待区域规划就绪", WHITE);
         else row(g, 2, "剩余区块", task.total() > 0 ? format(Math.max(0, task.total() - task.done())) : "…", WHITE);
     }
 

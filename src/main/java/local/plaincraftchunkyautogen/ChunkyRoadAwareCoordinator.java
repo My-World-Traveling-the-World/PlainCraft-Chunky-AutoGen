@@ -179,8 +179,7 @@ public final class ChunkyRoadAwareCoordinator {
          }
          if (activeChunkyTask != null) return ChunkListTask.progress(activeChunkyTask, plan.id, plan.phase);
          if (plan.listProblem != null) return lastResult;
-         int total = plan.regions.size();
-         return new MenuTask(plan.id, plan.phase, MenuTask.State.CHECKING, total - plan.pending.size(), total);
+         return plan.preflightTask();
       }
    }
 
@@ -232,8 +231,7 @@ public final class ChunkyRoadAwareCoordinator {
       }
       if (cancelRequested) return label + "预生成正在停止，等待在途区块完成。";
       if (plan.listProblem != null) return label + "预生成暂停，" + plan.listProblem + " 请恢复原表后重新进档。";
-      if (activeChunkyTask == null) return label + "选区共 " + plan.listChunks + " 个区块，" + plan.preflightLabel()
-            + "，已就绪区域 " + (plan.regions.size() - plan.pending.size()) + "/" + plan.regions.size() + "。";
+      if (activeChunkyTask == null) return label + "选区共 " + plan.listChunks + " 个区块，" + plan.preflightTask().preflightStatus() + "。";
       return label + "已检查 " + ChunkListTask.checked(activeChunkyTask) + "/" + plan.listChunks + " 个区块。";
    }
 
@@ -437,13 +435,13 @@ public final class ChunkyRoadAwareCoordinator {
                   return;
                } catch (RuntimeException failure) {
                   Plan failed = plan;
-                  log("选区预检失败，任务已停止 " + failed.phase + " " + failure);
+                  log("选区预检失败，任务已停止 " + failed.phase + " " + failed.preflightTask().preflightStatus() + " " + failure);
                   cancelPreflightLocked(var0);
                   lastResult = new MenuTask(failed.id, failed.phase, MenuTask.State.FAILED, 0, failed.regions.size());
                   return;
                }
                if (!ready) {
-                  showPreflightActionBar(var0, plan.regions.size() - plan.pending.size(), plan.regions.size());
+                  showPreflightActionBar(var0);
                } else {
                   if (plan.unavailable > 0) {
                      log("RoadWeaver readiness unavailable for " + plan.unavailable
@@ -620,24 +618,20 @@ public final class ChunkyRoadAwareCoordinator {
                   + plan.unavailable
                   + ", active="
                   + (activeChunkyTask != null)
+                  + (activeChunkyTask == null ? ", stage=" + plan.preflightTask().preflightStatus() : "")
                   + "."
             );
          }
       }
    }
 
-   private static void showPreflightActionBar(Object var0, int var1, int var2) {
-      long var3 = System.currentTimeMillis();
-      if (var3 - lastPreflightActionBarMillis >= 1000L) {
-         lastPreflightActionBarMillis = var3;
-         int var5 = Math.max(0, Math.min(var1, var2));
-         if (var0 instanceof MinecraftServer var6) {
-            Component var7 = Component.nullToEmpty("Chunky " + plan.preflightLabel() + "  已就绪区域 " + var5 + "/" + var2);
-
-            for (ServerPlayer var9 : var6.getPlayerList().getPlayers()) {
-               var9.displayClientMessage(var7, true);
-            }
-         }
+   private static void showPreflightActionBar(Object server) {
+      long now = System.currentTimeMillis();
+      if (now - lastPreflightActionBarMillis < 1000L || !(server instanceof MinecraftServer minecraft)) return;
+      lastPreflightActionBarMillis = now;
+      Component message = Component.nullToEmpty("Chunky " + plan.preflightTask().preflightStatus());
+      for (ServerPlayer player : minecraft.getPlayerList().getPlayers()) {
+         player.displayClientMessage(message, true);
       }
    }
 
@@ -834,7 +828,8 @@ public final class ChunkyRoadAwareCoordinator {
       }
    }
 
-   private static final class Plan {
+   // CorridorPlanning 的存活检查同时接收当前阶段的百分比，旧后端只调用 getAsBoolean。
+   private static final class Plan implements java.util.function.BooleanSupplier, java.util.function.IntConsumer {
       private final long id = ++nextPlanId;
       private final String worldId;
       private final double centerX;
@@ -857,6 +852,8 @@ public final class ChunkyRoadAwareCoordinator {
       private int unavailable;
       private boolean wholeTaskDispatched;
       private volatile boolean current = true;
+      private final java.util.concurrent.atomic.AtomicInteger stagePercent = new java.util.concurrent.atomic.AtomicInteger(-1);
+      private long stageStarted = System.nanoTime();
       private CompletableFuture<ChunkList> list;
       private String listDigest;
       private String listProblem;
@@ -897,11 +894,25 @@ public final class ChunkyRoadAwareCoordinator {
          this.pending = new ArrayDeque<>(regions);
       }
 
-      private String preflightLabel() {
-         if (list != null && !list.isDone()) return "读取选区";
-         if (rivers != null && !rivers.isDone()) return "预热沿线河网";
-         if (villages != null && !villages.isDone()) return "补接两侧村庄";
-         return "预检道路区域";
+      @Override public boolean getAsBoolean() {
+         return current;
+      }
+
+      @Override public void accept(int percent) {
+         if (current) stagePercent.accumulateAndGet(percent, Math::max);
+      }
+
+      private MenuTask preflightTask() {
+         int seconds = (int) ((System.nanoTime() - stageStarted) / 1_000_000_000L);
+         if (list != null && !verified) return new MenuTask(id, phase, MenuTask.State.READING, 0, 0, seconds);
+         var stage = villages != null ? villages : rivers;
+         if (stage != null && stage.state() != java.util.concurrent.Future.State.SUCCESS) {
+            var state = villages != null ? MenuTask.State.VILLAGES : MenuTask.State.RIVERS;
+            int percent = stagePercent.get();
+            return new MenuTask(id, phase, state, Math.max(0, percent), percent < 0 ? 0 : 100, seconds);
+         }
+         int total = regions.size();
+         return new MenuTask(id, phase, MenuTask.State.CHECKING, total - pending.size(), total);
       }
 
       private boolean verifyList() {
@@ -943,7 +954,10 @@ public final class ChunkyRoadAwareCoordinator {
             if (backend instanceof CorridorPlanning provider) corridor = provider;
          }
          if (corridor != null) {
-            if (rivers == null) rivers = corridor.prewarmCorridor(level, list.join().chunks, () -> current);
+            if (rivers == null) {
+               stageStarted = System.nanoTime();
+               rivers = corridor.prewarmCorridor(level, list.join().chunks, this);
+            }
             if (!rivers.isDone()) return false;
             rivers.join();
          }
@@ -959,7 +973,9 @@ public final class ChunkyRoadAwareCoordinator {
                return false;
             }
             if (corridor == null) return true;
-            villages = corridor.connectCorridorVillages(level, list.join().chunks, listType == ChunkListType.WALL, () -> current);
+            stagePercent.set(-1);
+            stageStarted = System.nanoTime();
+            villages = corridor.connectCorridorVillages(level, list.join().chunks, listType == ChunkListType.WALL, this);
          }
          if (!villages.isDone()) return false;
          villages.join();

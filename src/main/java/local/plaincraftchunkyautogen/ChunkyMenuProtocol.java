@@ -19,7 +19,7 @@ final class ChunkyMenuProtocol {
     }
 
     record Query(int serial, MenuTarget target, boolean inspect, long cancelId) implements CustomPacketPayload {
-        static final Type<Query> TYPE = new Type<>(id("menu_query_v1"));
+        static final Type<Query> TYPE = new Type<>(id("menu_query_v2"));
         static final StreamCodec<FriendlyByteBuf, Query> CODEC = CustomPacketPayload.codec(Query::write, Query::new);
 
         private Query(FriendlyByteBuf buf) {
@@ -37,13 +37,19 @@ final class ChunkyMenuProtocol {
     }
 
     record Reply(int serial, boolean permitted, int size, MenuTask task) implements CustomPacketPayload {
-        static final Type<Reply> TYPE = new Type<>(id("menu_reply_v1"));
+        static final Type<Reply> TYPE = new Type<>(id("menu_reply_v2"));
         static final StreamCodec<FriendlyByteBuf, Reply> CODEC = CustomPacketPayload.codec(Reply::write, Reply::new);
 
         private Reply(FriendlyByteBuf buf) {
-            this(buf.readVarInt(), buf.readBoolean(), buf.readVarInt(),
-                    new MenuTask(buf.readLong(), buf.readUtf(64), buf.readEnum(MenuTask.State.class),
-                            buf.readVarLong(), buf.readVarLong()));
+            this(buf.readVarInt(), buf.readBoolean(), buf.readVarInt(), readTask(buf));
+        }
+
+        private static MenuTask readTask(FriendlyByteBuf buf) {
+            long id = buf.readLong();
+            String phase = buf.readUtf(64);
+            var state = buf.readEnum(MenuTask.State.class);
+            return new MenuTask(id, phase, state, buf.readVarLong(), buf.readVarLong(),
+                    state.timed() ? buf.readVarInt() : 0);
         }
 
         private void write(FriendlyByteBuf buf) {
@@ -55,6 +61,7 @@ final class ChunkyMenuProtocol {
             buf.writeEnum(task.state());
             buf.writeVarLong(task.done());
             buf.writeVarLong(task.total());
+            if (task.state().timed()) buf.writeVarInt(task.elapsedSeconds());
         }
 
         @Override public Type<Reply> type() { return TYPE; }

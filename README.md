@@ -1,6 +1,6 @@
 # ![云游四海 · 区块预生成 · CHUNKY AUTOGEN](docs/plaincraft-cover.png)
 
-**[云游四海](https://github.com/My-World-Traveling-the-World)**　·　Minecraft 1.21.1　·　Fabric　·　Java 21　·　`0.7.58-chunky-runtime`
+**[云游四海](https://github.com/My-World-Traveling-the-World)**　·　Minecraft 1.21.1　·　Fabric　·　Java 21　·　`0.7.59-chunky-runtime`
 
 默认从圆形选区开始。选长城会覆盖长城群系，选黄金树或圣名之城则从当前位置连到目标中心，左右各扩 **10 个区块**，含中线共 21 个区块宽。
 
@@ -16,7 +16,7 @@
 - **长时间预生成**。8 GiB 堆用到 93% 时停发新块，排空在途任务并回收冷缓存。低于 89% 后自动恢复并发。菜单显示内存等待状态，日志按任务记录各模组缓存变化。[内存诊断](docs/guide/configuration.md#内存诊断)
 - **Voxy 背压与线程调优**。普通跑图跳过 Chunky 来源栈扫描，摄取和保存按服务独立登记。预生成时复用同一次来源判断，按队列积压与延迟调整调度。
 - **昼夜循环自动冻结（已合入 `ChunkyTimeFreeze`）**：通过 `ChunkyRuntimeApi.hasActiveTasks()` 轮询预生成任务状态，仅在原本开启 `doDaylightCycle` 时自动暂停昼夜循环，任务结束或异常退出恢复后自动归还；互斥替代旧独立包 `plaincraft_chunky_time_freeze`。
-- **手动预生成菜单**。默认按 **`P`** 打开，支持当前位置圆形、全部已发布长城群系、黄金树直线和圣名之城直线。预检显示就绪区域数，生成时显示已检查区块数及剩余数量。关闭菜单后任务继续运行。
+- **手动预生成菜单**。按 **`P`** 打开。配合 RoadWeaver `0.9.326`，三个沿线选区依次显示河网预热、道路区域、两侧村路和区块生成。河网按分批板块完成量显示阶段百分比，道路按已就绪区域计数，村路按已处理连接计数，最后显示已检查和剩余区块。各阶段单独计进度。慢板块可继续等待，关闭菜单后任务继续运行。已因旧版超时停止的选区需重新提交。联机查看使用菜单协议 v2，客户端和服务端应配套更新。
 - **沿线河网与村庄接路**。配套 RoadWeaver 按长城、黄金树和圣名之城的实际选区预热河网，区域检查后再分段尝试为两侧孤村接路。长城两侧分别处理。详见[覆盖规则](docs/guide/configuration.md#道路和河流会规划到哪里)。
 - **区块 NBT 快速压缩**：通过 `NbtIoFastCompressionMixin` 使用可配置的 zlib 压缩级别（默认 `1`，兼顾写入速度与体积）。
 - **巨树与地表 rule 编译优化**：内置巨树检测缓存、写批处理、区域索引、BWG `swamp_grass_block_delta` 配置修正及地表序列编译加速 Mixin。
