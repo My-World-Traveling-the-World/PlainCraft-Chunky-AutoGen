@@ -14,7 +14,26 @@ import net.minecraft.world.phys.Vec3;
 
 /** 离线解析命令，确认权限在注册时即生效。测试只解析，不派发区块任务。 */
 public final class ManualCommandCheck {
+    private static void checkPreflightBudget() {
+        String key = "plaincraft.autotune.heapPressure";
+        String previous = System.getProperty(key);
+        try {
+            AdaptiveChunkController.setRoadReadinessPreflightActive(true);
+            int[] expected = {14, 10, 7, 1};
+            for (int i = 0; i < expected.length; i++) {
+                System.setProperty(key, Integer.toString(i));
+                if (AdaptiveChunkController.preflightSamplerThreads(14) != expected[i]) throw new AssertionError(i);
+            }
+        } finally {
+            AdaptiveChunkController.setRoadReadinessPreflightActive(false);
+            if (previous == null) System.clearProperty(key);
+            else System.setProperty(key, previous);
+        }
+        if (AdaptiveChunkController.preflightSamplerThreads(14) != -1) throw new AssertionError("预检结束未释放");
+    }
+
     public static void main(String[] args) {
+        checkPreflightBudget();
         var dispatcher = new CommandDispatcher<CommandSourceStack>();
         var nativeRoot = dispatcher.register(Commands.literal("chunky")
                 .then(Commands.literal("progress").executes(context -> 1)));

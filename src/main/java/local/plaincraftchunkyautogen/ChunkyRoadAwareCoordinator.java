@@ -28,9 +28,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicReference;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
-import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ServerLevel;
 import net.shiroha233.roadweaver.api.RoadWeaverApi;
 import net.shiroha233.roadweaver.api.incoming.CorridorPlanning;
@@ -56,7 +54,6 @@ public final class ChunkyRoadAwareCoordinator {
    private static boolean cancelRequested;
    private static long nextStartAttemptMillis;
    private static long lastProgressLogMillis;
-   private static long lastPreflightActionBarMillis;
    private static long lastFailureLogMillis;
    private static long lastStartFailureLogMillis;
 
@@ -87,7 +84,6 @@ public final class ChunkyRoadAwareCoordinator {
       restorePending = false;
       requestedContinuation = null;
       nextRestoreAttemptMillis = 0L;
-      lastPreflightActionBarMillis = 0L;
       lastProgressLogMillis = 0L;
    }
 
@@ -440,9 +436,7 @@ public final class ChunkyRoadAwareCoordinator {
                   lastResult = new MenuTask(failed.id, failed.phase, MenuTask.State.FAILED, 0, failed.regions.size());
                   return;
                }
-               if (!ready) {
-                  showPreflightActionBar(var0);
-               } else {
+               if (ready) {
                   if (plan.unavailable > 0) {
                      log("RoadWeaver readiness unavailable for " + plan.unavailable
                            + " regions after recheck. Continuing without marking them ready.");
@@ -622,16 +616,6 @@ public final class ChunkyRoadAwareCoordinator {
                   + "."
             );
          }
-      }
-   }
-
-   private static void showPreflightActionBar(Object server) {
-      long now = System.currentTimeMillis();
-      if (now - lastPreflightActionBarMillis < 1000L || !(server instanceof MinecraftServer minecraft)) return;
-      lastPreflightActionBarMillis = now;
-      Component message = Component.nullToEmpty("Chunky " + plan.preflightTask().preflightStatus());
-      for (ServerPlayer player : minecraft.getPlayerList().getPlayers()) {
-         player.displayClientMessage(message, true);
       }
    }
 

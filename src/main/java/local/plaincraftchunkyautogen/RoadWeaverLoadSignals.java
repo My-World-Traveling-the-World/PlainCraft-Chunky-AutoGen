@@ -89,6 +89,9 @@ public final class RoadWeaverLoadSignals implements RoadLoadSignals {
      */
     @Override
     public int recommendedThreadsFor(String consumerId, int currentThreads) {
+        if ("streams-preflight".equals(consumerId)) {
+            return AdaptiveChunkController.preflightSamplerThreads(currentThreads);
+        }
         if (CONSUMER_STREAMS.equals(consumerId)) {
             return AdaptiveChunkController.recommendedStreamsWorkerThreads(currentThreads);
         }

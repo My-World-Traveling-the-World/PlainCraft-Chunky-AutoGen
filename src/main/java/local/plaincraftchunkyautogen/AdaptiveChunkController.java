@@ -174,6 +174,10 @@ public final class AdaptiveChunkController {
       roadReadinessPreflightActive = var0;
    }
 
+   static int preflightSamplerThreads(int maximum) {
+      return roadReadinessPreflightActive && activeTasks == 0 ? generationLimit(maximum) : -1;
+   }
+
    static boolean backgroundChunkyWorkActive() {
       return activeTasks > 0 || roadReadinessPreflightActive;
    }
