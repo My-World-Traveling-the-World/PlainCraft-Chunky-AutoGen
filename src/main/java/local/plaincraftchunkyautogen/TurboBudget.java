@@ -12,9 +12,10 @@ final class TurboBudget {
     private static final int FULL = 8;
     private static final List<GarbageCollectorMXBean> COLLECTORS = ManagementFactory.getGarbageCollectorMXBeans();
     private final boolean smallHeap;
+    private final int stopPercent;
     private final int resumePercent;
     private volatile int shares = FULL;
-    private volatile boolean generationHeadroom;
+    private volatile int generationBonus;
     private volatile boolean probeAllowed;
     private volatile boolean trimmed;
     private volatile long nextSample;
@@ -30,7 +31,9 @@ final class TurboBudget {
 
     TurboBudget(long maxBytes) {
         smallHeap = maxBytes <= (8L << 30);
-        resumePercent = smallHeap ? 89 : 92;
+        // 8 GiB 以上每多 2 GiB 放宽一个百分点，给已获准的区块和远景回交留余量。
+        stopPercent = 93 + Math.clamp((maxBytes >> 31) - 4, 0, 3);
+        resumePercent = stopPercent - 4;
     }
 
     boolean needsSample(long now) {
@@ -60,8 +63,12 @@ final class TurboBudget {
         }
         // The producer and C2ME both used to halve their windows at level 2.
         // Spend the extra CPU slots only with a measured post-GC reserve.
-        generationHeadroom = generation && pressure < 3 && retained >= 0
-                && retained <= (generationHeadroom ? 82 : 81);
+        if (!generation || pressure >= 3 || retained < 0 || retained > (generationBonus > 0 ? 82 : 81)) {
+            generationBonus = 0;
+        } else {
+            // 回收后仍有约四分之一可用时，CPU 可恢复全部在途额度，设备继续按压力降档。
+            generationBonus = retained <= (generationBonus == 4 ? 76 : 75) ? 4 : 2;
+        }
         // 只有用量已离开临界区、上次回收确实留出了余量，才在回差区试投。
         probeAllowed = !emergency(heap) && retained >= 0 && retained < resumePercent;
         adjust(now, heap, pressure);
@@ -69,7 +76,7 @@ final class TurboBudget {
     }
 
     boolean emergency(double heap) {
-        return heap >= (smallHeap ? 0.93 : 0.96);
+        return heap >= stopPercent / 100.0;
     }
 
     // 未安装 AutoTune 时只对小堆采样。用一秒内的低水位避开常规新生代回收前的锯齿尖峰。
@@ -113,14 +120,15 @@ final class TurboBudget {
         int previous = shares;
         // A brief Eden peak is common on G1. Confirm the soft threshold before
         // cutting a healthy generation window, but always stop at the hard one.
-        if (smallHeap && heap >= 0.91) {
+        if (heap >= (stopPercent - 2) / 100.0) {
             if (highSince == 0) highSince = now;
-            if (!generationHeadroom || now - highSince >= SECOND / 4) target = Math.min(target, 2);
+            if (now - highSince >= SECOND / 4 || smallHeap && generationBonus == 0) target = Math.min(target, 2);
         } else {
             highSince = 0;
         }
         if (emergency(heap) || previous == 0 && heap >= resumePercent / 100.0) target = 0;
 
+        long recoveryInterval = generationBonus == 4 ? SECOND / 4 : SECOND;
         if (target < previous) {
             if (target == 0) {
                 nextProbe = now + 2 * SECOND;
@@ -128,13 +136,13 @@ final class TurboBudget {
             }
             shares = target;
             decreases++;
-            nextIncrease = now + SECOND;
+            nextIncrease = now + recoveryInterval;
         } else if (target == previous) {
-            nextIncrease = now + SECOND;
+            nextIncrease = now + recoveryInterval;
         } else if (previous == 0 || now - nextIncrease >= 0) {
             shares = previous + 1;
             increases++;
-            nextIncrease = now + SECOND;
+            nextIncrease = now + recoveryInterval;
         }
     }
 
@@ -146,7 +154,7 @@ final class TurboBudget {
         int current = shares;
         // 新提交可以为零，已在途的区块仍需一个 OpenCL 名额才能完成。
         if (current == 0 && !probeAllowed) return 0;
-        if (generationHeadroom && current >= 4) current = Math.min(FULL, current + 2);
+        if (current >= 4) current = Math.min(FULL, current + generationBonus);
         return limit(minimum, maximum, current);
     }
 

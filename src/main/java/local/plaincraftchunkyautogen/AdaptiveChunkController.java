@@ -178,6 +178,11 @@ public final class AdaptiveChunkController {
       return roadReadinessPreflightActive && activeTasks == 0 ? generationLimit(maximum) : -1;
    }
 
+   // 结构避河可能在正式生成时触及选区外的板块。河流端统一套用 AutoTune 的堆预算。
+   static int generationSamplerThreads(int maximum) {
+      return activeTasks > 0 && !waits.automaticBackground ? maximum : -1;
+   }
+
    static boolean backgroundChunkyWorkActive() {
       return activeTasks > 0 || roadReadinessPreflightActive;
    }
@@ -690,9 +695,10 @@ public final class AdaptiveChunkController {
          // 普通模式的超时放行也必须遵守堆上限。只暂停生产者，保留已提交任务的排空路径。
          sampleTurboBudget(taskWaits, now);
          if (taskWaits.turbo.suspended(now)) {
+            // 回交完成前区块仍可能持票。暂停新任务时也让两条远景队列释放在途数据。
+            VoxySaveBatchScheduler.requestEmergencyDrain();
+            VoxyIngestBatchScheduler.requestEmergencyDrain();
             if (taskWaits.inFlight.get() == 0 && taskWaits.turbo.claimColdCacheTrim(now)) {
-               VoxySaveBatchScheduler.requestEmergencyDrain();
-               VoxyIngestBatchScheduler.requestEmergencyDrain();
                TaskMemoryCleanup.releaseColdCaches();
             }
             parkForPermit(taskWaits, AdmissionWaits.Reason.PRESSURE, slotsVersion);

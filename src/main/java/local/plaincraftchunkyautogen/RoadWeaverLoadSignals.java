@@ -92,6 +92,9 @@ public final class RoadWeaverLoadSignals implements RoadLoadSignals {
         if ("streams-preflight".equals(consumerId)) {
             return AdaptiveChunkController.preflightSamplerThreads(currentThreads);
         }
+        if ("streams-generation".equals(consumerId)) {
+            return AdaptiveChunkController.generationSamplerThreads(currentThreads);
+        }
         if (CONSUMER_STREAMS.equals(consumerId)) {
             return AdaptiveChunkController.recommendedStreamsWorkerThreads(currentThreads);
         }

@@ -156,6 +156,11 @@ public final class VoxyChunkyBackpressure {
          measuredChunks, measuredSections, peakSparseCredit);
    }
 
+   // 回交与采样错开时，小批次可能在下一次 50 ms 采样前已排空。
+   static synchronized void drained(VoxyIngestProgress owner) {
+      if (owner == ingestOwner && !owner.closed()) DELIVERIES.drained(System.nanoTime());
+   }
+
    static synchronized void registerIngest(VoxyIngestProgress owner, IntSupplier jobs) {
       if (owner.closed() || (ingestOwner == owner && backlogSupplier != null)) return;
       owner.activate();

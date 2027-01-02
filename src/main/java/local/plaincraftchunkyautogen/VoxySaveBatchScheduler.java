@@ -154,7 +154,8 @@ public final class VoxySaveBatchScheduler {
          SystemPressureMonitor.recordVoxySaveLatency(elapsed);
       }
 
-      requestEmergencyDrain();
+      // 外层每批检查一次，独立排空线程也有自己的八项复查。
+      if (!DRAINING.get()) requestEmergencyDrain();
    }
 
    public static int currentBatchSize() {

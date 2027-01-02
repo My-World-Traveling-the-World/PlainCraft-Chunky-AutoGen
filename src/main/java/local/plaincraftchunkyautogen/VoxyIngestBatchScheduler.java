@@ -174,7 +174,12 @@ public final class VoxyIngestBatchScheduler {
       // A delivered chunk can contain hundreds of sections. Wake only the
       // ingest waiters, in small groups or as the final section drains.
       int outstanding = var0.outstanding();
+      if (outstanding == 0 && sequence != 0 && AdaptiveChunkController.hasActiveTasks()) {
+         VoxyChunkyBackpressure.drained(var0);
+      }
       if ((sequence & 15) == 0 || outstanding == 0) AdaptiveChunkController.signalIngestProgress();
+      // 批量重入已逐节归还额度，外层在本批结束时统一核对队列和应急线程。
+      if (DRAINING.get()) return;
       State state = STATES.get(var0);
       if (state != null) {
          state.processJob = var1;
@@ -188,7 +193,6 @@ public final class VoxyIngestBatchScheduler {
             }
             return;
          }
-         updatePressure(state);
          drainBatch(state, var1);
          updateEmergencyWorkers(state);
       }
@@ -462,7 +466,6 @@ public final class VoxyIngestBatchScheduler {
          ) {
             var0.processJob.run();
             if ((++var2 & 7) == 0) {
-               updatePressure(var0);
                var0.targetEmergencyWorkers = emergencyWorkerTarget(var0);
             }
          }

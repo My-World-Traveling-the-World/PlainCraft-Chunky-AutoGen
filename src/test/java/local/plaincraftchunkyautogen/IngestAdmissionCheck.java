@@ -194,6 +194,20 @@ public final class IngestAdmissionCheck {
             large.sample(2 * second, 0.75, true, false);
             if (large.limit(4, 32) != 16) throw new AssertionError("自动后台预生成未让路");
             System.setProperty(heap, "2");
+            var manual = new TurboBudget(10L << 30);
+            System.setProperty(retained, "74");
+            manual.sample(second, 0.86, false, true);
+            if (manual.chunkLimit(4, 28) != 28 || manual.limit(1, 16) != 8) {
+                throw new AssertionError("回收后有充分余量时仅恢复 CPU 在途额度");
+            }
+            manual.sample(2 * second, 0.92, false, true);
+            if (manual.chunkLimit(4, 28) != 28) throw new AssertionError("单次 Eden 峰值不应降档");
+            manual.sample(2 * second + second / 4, 0.93, false, true);
+            if (manual.chunkLimit(4, 28) != 7) throw new AssertionError("持续逼近暂停线仍在满速投递");
+            manual.sample(2 * second + second / 2, 0.81, false, true);
+            manual.sample(2 * second + second * 3 / 4, 0.80, false, true);
+            if (manual.chunkLimit(4, 28) != 28) throw new AssertionError("有回收余量但预生成吞吐恢复过慢");
+            System.clearProperty(retained);
             var generation = new TurboBudget(8L << 30);
             generation.sample(second, 0.80, false, true);
             if (generation.chunkLimit(4, 28) != 14) throw new AssertionError("缺少回收读数时不应扩大窗口");
@@ -225,6 +239,7 @@ public final class IngestAdmissionCheck {
             if (generation.tryAcquire(probe, 0, 4, 28, 10 * second)) throw new AssertionError("旧回收读数掩盖了临界堆用量");
             System.setProperty(heap, "3");
             checkLongPressure(8, 93, 89);
+            checkLongPressure(10, 94, 90);
             checkLongPressure(16, 96, 92);
             System.clearProperty(retained);
             System.setProperty(heap, "0");
@@ -254,16 +269,19 @@ public final class IngestAdmissionCheck {
                 for (String phase : new String[]{"manual-whole", "startup", "line-erdtree-whole", "greatwall-whole", "default"}) {
                     AdaptiveChunkController.configureTask(4, phase);
                     if (!AdaptiveChunkController.generationPriorityActive()
+                            || AdaptiveChunkController.generationSamplerThreads(14) != 14
                             || AdaptiveChunkController.filterOpenClAvailablePermits(1, 4) != 1) {
                         throw new AssertionError("帧率或刻耗时影响预生成 " + phase);
                     }
                 }
                 AdaptiveChunkController.configureTask(4, "teleport-auto");
                 if (AdaptiveChunkController.generationPriorityActive()) throw new AssertionError("自动传送误占满速档");
+                if (AdaptiveChunkController.generationSamplerThreads(14) != -1) throw new AssertionError("后台任务误占河流预算");
             } finally {
                 AdaptiveChunkController.onTaskEnd();
             }
             if (AdaptiveChunkController.generationPriorityActive()) throw new AssertionError("任务结束后未切回跑图");
+            if (AdaptiveChunkController.generationSamplerThreads(14) != -1) throw new AssertionError("未释放河流生成预算");
             System.setProperty(heap, "3");
             AdaptiveChunkController.onTaskStart();
             try {

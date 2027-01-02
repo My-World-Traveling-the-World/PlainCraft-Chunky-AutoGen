@@ -1,6 +1,6 @@
 # ![云游四海 · 区块预生成 · CHUNKY AUTOGEN](docs/plaincraft-cover.png)
 
-**[云游四海](https://github.com/My-World-Traveling-the-World)**　·　Minecraft 1.21.1　·　Fabric　·　Java 21　·　`0.7.60-chunky-runtime`
+**[云游四海](https://github.com/My-World-Traveling-the-World)**　·　Minecraft 1.21.1　·　Fabric　·　Java 21　·　`0.7.61-chunky-runtime`
 
 默认从圆形选区开始。选长城会覆盖长城群系，选黄金树或圣名之城则从当前位置连到目标中心，左右各扩 **10 个区块**，含中线共 21 个区块宽。
 
@@ -8,7 +8,8 @@
 
 ## 核心功能与状态
 
-- **沿线预检提速**。`0.7.60` 给河流 `fix30` 提供独立的预检线程预算，配合 RoadWeaver `0.9.327` 按堆压力调节并发。预检进度只在 `P` 菜单显示。手动取消、切换存档或进入正式生成时释放预检预算。
+- **沿线预检与区块生成**。预检进度只在 `P` 菜单显示。进入手动或开局生成阶段后，结构避河遇到额外板块时，河流可按 AutoTune 的内存预算并行采样。自动巡检和传送任务使用后台额度。
+- **长时间运行**。按最大堆大小预留在途任务所需空间，暂停新区块时继续排空远景队列。回收后余量充足时，手动与开局任务加快恢复区块并发。[内存与并发阈值](docs/guide/configuration.md#长时间预生成)
 
 ### ✅ 已实现
 
