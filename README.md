@@ -1,26 +1,10 @@
-<div align="center">
+# ![云游四海 · 区块预生成 · CHUNKY AUTOGEN](docs/plaincraft-cover.png)
 
-# 🗺️ 云游四海 · Chunky 智能预生成与流式调度
+**[云游四海](https://github.com/My-World-Traveling-the-World)**　·　Minecraft 1.21.1　·　Fabric　·　Java 21　·　`0.7.58-chunky-runtime`
 
-### PlainCraft Chunky AutoGen
+默认从圆形选区开始。选长城会覆盖长城群系，选黄金树或圣名之城则从当前位置连到目标中心，左右各扩 **10 个区块**，含中线共 21 个区块宽。
 
-基于玩家移动、传送与硬件压力的 Chunky 自动预生成、C2ME/OpenCL 并发协调、Voxy 背压控制与巨树/地表流式优化模组。
-
-![Minecraft](https://img.shields.io/badge/Minecraft-1.21.1-62B47A?style=flat-square)
-![Fabric Loader](https://img.shields.io/badge/Fabric_Loader-%3E%3D0.16.0-DBD0B4?style=flat-square)
-![Java](https://img.shields.io/badge/Java-21-ED8B00?style=flat-square)
-![Mod ID](https://img.shields.io/badge/Mod_ID-plaincraft--chunky--autogen-4A90E2?style=flat-square)
-![Version](https://img.shields.io/badge/Version-0.7.58--chunky--runtime-7B68EE?style=flat-square)
-![Environment](https://img.shields.io/badge/Environment-Client_%26_Server-2EA44F?style=flat-square)
-![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)
-[![GitHub Stars](https://img.shields.io/github/stars/My-World-Traveling-the-World/PlainCraft-Chunky-AutoGen?style=flat-square)](https://github.com/My-World-Traveling-the-World/PlainCraft-Chunky-AutoGen/stargazers)
-[![GitHub Issues](https://img.shields.io/github/issues/My-World-Traveling-the-World/PlainCraft-Chunky-AutoGen?style=flat-square)](https://github.com/My-World-Traveling-the-World/PlainCraft-Chunky-AutoGen/issues)
-
-[文档中心](docs/README.md) · [配置与命令指南](docs/guide/configuration.md) · [系统集成总览](docs/integration/overview.md) · [已知问题与维护](docs/maintenance/known-issues.md) · [交接记录](HANDOFF.md)
-
-</div>
-
----
+[文档中心](docs/README.md)　·　[配置与命令指南](docs/guide/configuration.md)　·　[系统集成总览](docs/integration/overview.md)　·　[已知问题与维护](docs/maintenance/known-issues.md)　·　[交接记录](HANDOFF.md)
 
 ## 核心功能与状态
 
@@ -94,12 +78,7 @@
 ## 许可证
 
 遵循 `src/main/resources/fabric.mod.json` 声明：**`MIT`**。
+
 ---
 
-## 🧩 云游四海生态
-
-本项目属于 **[云游四海（PlainCraft）](https://github.com/My-World-Traveling-the-World)** Minecraft 1.21.1 Fabric 开源模组生态：
-
-- 🌏 **[云游四海组织主页](https://github.com/My-World-Traveling-the-World)** — 全生态 44 个公开模组/组件索引与世界生成架构总览
-- 🔌 **[PlainCraft-Worldgen-API](https://github.com/My-World-Traveling-the-World/PlainCraft-Worldgen-API)** — 公共世界生成与负载协同前置契约（`roadweaver_api`）
-- 🌊 **[Streams-Reflowing](https://github.com/My-World-Traveling-the-World/Streams-Reflowing)** → 🏯 **[PlainCraft-Great-Wall](https://github.com/My-World-Traveling-the-World/PlainCraft-Great-Wall)** → 🛤️ **[Roadweaver-Remastered](https://github.com/My-World-Traveling-the-World/Roadweaver-Remastered)** — 主世界严格串行生成核心三部曲
+[公开项目目录](https://github.com/My-World-Traveling-the-World/.github/blob/main/README.md)　·　[河流](https://github.com/My-World-Traveling-the-World/Streams-Reflowing)　·　[长城](https://github.com/My-World-Traveling-the-World/PlainCraft-Great-Wall)　·　[道路](https://github.com/My-World-Traveling-the-World/Roadweaver-Remastered)　·　[世界生成 API](https://github.com/My-World-Traveling-the-World/PlainCraft-Worldgen-API)
